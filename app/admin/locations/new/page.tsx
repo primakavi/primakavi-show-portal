@@ -1,3 +1,4 @@
+import { competitionContactReturn } from "@/app/admin/acquisition/applications/competition";
 import { redirect } from "next/navigation";
 import { supabaseAdmin } from "@/app/lib/supabaseAdmin";
 import LocationClient from "../[id]/LocationClient";
@@ -7,6 +8,8 @@ export default async function NewLocationPage({
 }: {
   searchParams: Promise<{
     returnTo?: string;
+    competitionQuery?: string;
+    round?: string;
     showId?: string;
   }>;
 }) {
@@ -314,12 +317,14 @@ export default async function NewLocationPage({
     // RÜCKSPRUNG
     // ------------------------------------------------------------
 
+    if (returnTo === "competition") {
+      redirect(competitionContactReturn(params.competitionQuery, { field: "venue", id: created.id }));
+    }
+
     if (returnTo === "acquisition") {
-      redirect(
-        `/admin/acquisition/new?venue=${encodeURIComponent(
-          created.id
-        )}`
-      );
+      const acquisitionQuery = new URLSearchParams({ venue: created.id });
+      if (params.round) acquisitionQuery.set("round", params.round);
+      redirect(`/admin/acquisition/new?${acquisitionQuery}`);
     }
 
     if (returnTo === "show" && showId) {
@@ -356,6 +361,7 @@ export default async function NewLocationPage({
       shows={[]}
       saveLocation={createLocation}
       isNew
+      returnTo={returnTo === "competition" ? competitionContactReturn(params.competitionQuery) : undefined}
     />
   );
 }

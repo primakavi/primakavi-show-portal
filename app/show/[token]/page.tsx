@@ -527,18 +527,25 @@ export default function ShowPortalPage({
               doodleColor="text-orange-400/60"
             >
               <CompactGrid>
-                <Select
-                  label="Aktueller Vertragsstatus"
-                  value={form.contract_status}
-                  onChange={(v) => updateField("contract_status", v)}
-                  options={[
-                    "Vertrag liegt vor",
-                    "In Vorbereitung",
-                    "Noch offen",
-                    "Wird separat per E-Mail geregelt",
-                    "Bitte sende mir einen Vertrag zu",
-                  ]}
-                />
+                {form.contract_status === "nicht_erforderlich" ? (
+                  <div>
+                    <div className="text-sm font-semibold">Aktueller Vertragsstatus</div>
+                    <p className="mt-1 text-sm">Kein schriftlicher Vertrag nötig</p>
+                  </div>
+                ) : (
+                  <Select
+                    label="Aktueller Vertragsstatus"
+                    value={form.contract_status}
+                    onChange={(v) => updateField("contract_status", v)}
+                    options={[
+                      "Vertrag liegt vor",
+                      "In Vorbereitung",
+                      "Noch offen",
+                      "Wird separat per E-Mail geregelt",
+                      "Bitte sende mir einen Vertrag zu",
+                    ]}
+                  />
+                )}
                 <Input
                   label="Anzahl Plätze / Kapazität"
                   value={form.capacity}

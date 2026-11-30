@@ -1,3 +1,5 @@
+import Link from "next/link";
+import { applicationsPath } from "../applications/competition";
 import { notFound, redirect } from "next/navigation";
 
 import { revalidatePath } from "next/cache";
@@ -97,6 +99,12 @@ export default async function AcquisitionDetailPage({
     notFound();
 
   }
+
+  const { data: competition } = await supabaseAdmin
+    .from("competition_applications")
+    .select("id, name, edition, deadline")
+    .eq("acquisition_id", acquisition.id)
+    .maybeSingle();
 
   // ------------------------------------------------------------
 
@@ -1928,7 +1936,17 @@ export default async function AcquisitionDetailPage({
   }
 
   return (
-
+    <>
+      {competition && (
+        <section className="mb-4 rounded-2xl bg-white p-4 ring-1 ring-black/5">
+          <Link className="font-bold underline" href={`${applicationsPath}?edit=${competition.id}`}>
+            🏆 {competition.name} · {competition.edition}
+          </Link>
+          <p className="text-sm">
+            Bewerbungsfrist {competition.deadline ? competition.deadline.split("-").reverse().join(".") : "unbekannt"}
+          </p>
+        </section>
+      )}
     <AcquisitionDetailClient
 
       acquisition={acquisition}
@@ -2012,6 +2030,7 @@ export default async function AcquisitionDetailPage({
       }
 
     />
+    </>
 
   );
 

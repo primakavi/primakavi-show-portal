@@ -1,3 +1,5 @@
+import { advanceAcquisitionStatus } from "@/app/lib/advanceAcquisitionStatus";
+import { isFollowUpContactEmail } from "@/app/admin/acquisition/status";
 import { NextRequest, NextResponse } from "next/server";
 import { requireBookingMailAdmin } from "@/app/lib/requireBookingMailAdmin";
 import { supabaseAdmin } from "@/app/lib/supabaseAdmin";
@@ -22,8 +24,10 @@ export async function POST(request: NextRequest) {
   const { data, error } = await supabaseAdmin.from("crm_emails")
     .update({ acquisition_id: body.acquisitionId })
     .eq("id", body.emailId).eq("direction", "incoming")
-    .is("acquisition_id", null).select("id").maybeSingle();
+    .is("acquisition_id", null).select("id,direction,status,subject,from_email,to_emails").maybeSingle();
   if (error) return NextResponse.json({ error: "Zuordnung fehlgeschlagen." }, { status: 500 });
   if (!data) return NextResponse.json({ error: "Nachricht ist bereits zugeordnet oder nicht vorhanden." }, { status: 409 });
-  return NextResponse.json({ assigned: true });
+  const statusUpdated = !isFollowUpContactEmail(data) ||
+    await advanceAcquisitionStatus(body.acquisitionId, "Rückmeldung");
+  return NextResponse.json({ assigned: true, statusUpdated });
 }

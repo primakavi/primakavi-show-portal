@@ -17,7 +17,7 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
   }
   const { data, error } = await supabaseAdmin
     .from("crm_emails")
-    .select("id, direction, status, from_email, to_emails, cc_emails, subject, body_text, sent_at, received_at, created_at, message_id, in_reply_to, email_references, follow_up_at, follow_up_status_override")
+    .select("id, direction, status, from_email, to_emails, cc_emails, subject, body_text, sent_at, received_at, created_at, message_id, in_reply_to, email_references, follow_up_at, follow_up_status_override, follow_up_number")
     .eq("acquisition_id", id)
     .order("created_at", { ascending: false })
     .limit(100);

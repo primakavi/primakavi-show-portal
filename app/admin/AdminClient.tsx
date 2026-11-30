@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 type ShowRow = {
   id: string;
   token: string;
@@ -24,6 +24,7 @@ type ShowRow = {
   contact_phone?: string | null;
   venue_address?: string | null;
   internal_status?: string | null;
+  closure_complete?: boolean;
   billing_status?: string | null;
   contract_status?: string | null;
   follow_up_date?: string | null;
@@ -75,12 +76,14 @@ const PHASES: { key: PhaseKey; label: string }[] = [
 ];
 export default function AdminClient({
   shows,
+  resumeShowId,
   createShowAction,
   deleteShowAction,
   duplicateShowAction,
 }: {
   shows: ShowRow[];
-  createShowAction: () => Promise<{ id: string }>;
+  resumeShowId?: string;
+  createShowAction: (id: string) => Promise<{ id?: string; error?: string }>;
   deleteShowAction: (formData: FormData) => void | Promise<void>;
   duplicateShowAction: (formData: FormData) => Promise<{ id: string }>;
 }) {
@@ -91,7 +94,37 @@ export default function AdminClient({
   const [year, setYear] = useState("alle");
   const [showCreateConfirm, setShowCreateConfirm] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
+  const [createError, setCreateError] = useState("");
+  const createInFlight = useRef(false);
+  const createId = useRef<string | null>(null);
   const [copyShow, setCopyShow] = useState<ShowRow | null>(null);
+  const [restoreScroll, setRestoreScroll] = useState<number | null>(null);
+  useEffect(() => {
+    const raw = sessionStorage.getItem("booking-show-list");
+    if (!raw) return;
+    const previous = JSON.parse(raw) as {
+      showId: string; query: string; filter: FilterKey; phase: PhaseKey; year: string; scroll: number;
+    };
+    if (resumeShowId && previous.showId !== resumeShowId) return;
+    setQuery(previous.query);
+    setFilter(previous.filter);
+    setPhase(previous.phase);
+    setYear(previous.year);
+    setRestoreScroll(previous.scroll);
+    sessionStorage.removeItem("booking-show-list");
+  }, [resumeShowId]);
+
+  useEffect(() => {
+    if (restoreScroll !== null) window.scrollTo(0, restoreScroll);
+  }, [restoreScroll]);
+
+  function openShow(showId: string) {
+    sessionStorage.setItem("booking-show-list", JSON.stringify({
+      showId, query, filter, phase, year, scroll: window.scrollY,
+    }));
+    router.push(`/admin/shows/${showId}`);
+  }
+
   const today = startOfToday();
 const currentYear = String(new Date().getFullYear());
 const upcomingShows = shows.filter((show) => {
@@ -123,24 +156,31 @@ const optionsCount = shows.filter((show) => {
     return shows.find((show) => isEmptyShowAkte(show));
   }, [shows]);
   async function handleCreateShow() {
+    if (createInFlight.current) return;
     if (existingEmptyShow) {
       setShowCreateConfirm(false);
       router.push(`/admin/shows/${existingEmptyShow.id}`);
       return;
     }
+    createInFlight.current = true;
     setIsCreating(true);
+    setCreateError("");
     try {
-      const result = await createShowAction();
-      if (!result?.id) {
-        throw new Error("Keine Show-ID zurückgegeben.");
+      createId.current ??= crypto.randomUUID();
+      const result = await createShowAction(createId.current);
+      if (!result.id) {
+        setCreateError(result.error ?? "Die Show-Akte konnte nicht angelegt werden.");
+        setIsCreating(false);
+        createInFlight.current = false;
+        return;
       }
       setShowCreateConfirm(false);
       router.push(`/admin/shows/${result.id}`);
     } catch (error) {
       console.error("Fehler beim Anlegen der Show:", error);
-      alert("Die Show konnte nicht angelegt werden.");
+      setCreateError("Das Anlegen konnte nicht bestätigt werden. Bitte erneut versuchen.");
       setIsCreating(false);
-      setShowCreateConfirm(false);
+      createInFlight.current = false;
     }
   }
   const rows = useMemo(() => {
@@ -179,26 +219,17 @@ const optionsCount = shows.filter((show) => {
   const grouped = groupByMonth(rows);
   return (
     <div className="space-y-5 text-zinc-950 sm:space-y-6">
-     <header className="flex flex-col gap-5 px-1 py-3 md:flex-row md:items-end md:justify-between">
-  <div>
-    <p className="text-xs font-black uppercase tracking-[0.18em] text-zinc-400">
-      PRIMAKAVI · BOOKING CRM
-    </p>
-    <h1 className="mt-2 text-5xl font-black tracking-tight text-zinc-950">
-      Alle Shows
-    </h1>
-    <p className="mt-2 text-zinc-500">
-      Termine, Optionen und gebuchte Shows im Überblick.
-    </p>
-  </div>
-  <button
-    type="button"
-    onClick={() => setShowCreateConfirm(true)}
-    className="inline-flex items-center justify-center rounded-full bg-lime-300 px-5 py-3 text-sm font-black text-zinc-950 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md"
-  >
-    + Neue Show-Akte
-  </button>
-</header>
+      <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-1 py-1">
+        <h1 className="text-3xl font-bold tracking-tight">Alle Shows</h1>
+
+        <button
+          type="button"
+          onClick={() => setShowCreateConfirm(true)}
+          className="inline-flex items-center justify-center rounded-full bg-lime-300 px-5 py-3 text-sm font-black text-zinc-950 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md"
+        >
+          + Neue Show-Akte
+        </button>
+      </header>
 <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
   <ShowStat
     icon="🎭"
@@ -324,6 +355,7 @@ const optionsCount = shows.filter((show) => {
                       show={show}
                       deleteShowAction={deleteShowAction}
                       onDuplicate={() => setCopyShow(show)}
+                      onOpen={() => openShow(show.id)}
                     />
                   ))}
                 </div>
@@ -337,6 +369,7 @@ const optionsCount = shows.filter((show) => {
           existingEmptyShow={existingEmptyShow}
           isCreating={isCreating}
           onCancel={() => setShowCreateConfirm(false)}
+          error={createError}
           onConfirm={handleCreateShow}
         />
       )}
@@ -353,11 +386,13 @@ const optionsCount = shows.filter((show) => {
 function CreateShowConfirmModal({
   existingEmptyShow,
   isCreating,
+  error,
   onCancel,
   onConfirm,
 }: {
   existingEmptyShow?: ShowRow;
   isCreating: boolean;
+  error: string;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
@@ -387,6 +422,7 @@ function CreateShowConfirmModal({
             fortfahren, wenn wirklich ein neuer Termin erfasst werden soll.
           </p>
         )}
+        {error && <p role="alert" className="mt-4 text-sm font-semibold text-red-700">{error}</p>}
         <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
           <button
             type="button"
@@ -423,12 +459,13 @@ function ShowCard({
   show,
   deleteShowAction,
   onDuplicate,
+  onOpen,
 }: {
   show: ShowRow;
   deleteShowAction: (formData: FormData) => void | Promise<void>;
   onDuplicate: () => void;
+  onOpen: () => void;
 }) {
-  const router = useRouter();
   const status = getStatus(show);
   const actions = getActionItems(show);
   const visibleActions =
@@ -442,14 +479,14 @@ function ShowCard({
     <div
       role="link"
       tabIndex={0}
-      onClick={() => router.push(`/admin/shows/${show.id}`)}
+      onClick={onOpen}
       onKeyDown={(event) => {
-        if (event.key === "Enter" || event.key === " ") {
+        if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) {
           event.preventDefault();
-          router.push(`/admin/shows/${show.id}`);
+          onOpen();
         }
       }}
-      className="grid cursor-pointer gap-3 border-t border-black/5 px-5 py-4 transition first:border-t-0 hover:bg-[#f7f3eb] focus:bg-[#f7f3eb] focus:outline-none md:grid-cols-[125px_minmax(220px,1.35fr)_minmax(210px,1fr)_145px_minmax(180px,1fr)_130px] md:items-start"
+      className="grid cursor-pointer gap-2 border-t border-black/5 px-5 py-3 transition first:border-t-0 hover:bg-[#f7f3eb] focus:bg-[#f7f3eb] focus:outline-none md:grid-cols-[125px_minmax(220px,1.35fr)_minmax(210px,1fr)_145px_minmax(180px,1fr)_130px] md:items-center"
     >
       <div>
         <p className="text-sm font-black text-zinc-950">
@@ -851,10 +888,7 @@ function getStatus(show: ShowRow) {
     };
   }
   if (isPastDate(show.show_date)) {
-    const billingDone =
-      show.billing_status === "bezahlt" ||
-      show.billing_status === "nicht_relevant";
-    if (show.internal_status === "abgeschlossen" || billingDone) {
+    if (show.closure_complete) {
       return {
         key: "abgeschlossen",
         label: "✅ Abgeschlossen",

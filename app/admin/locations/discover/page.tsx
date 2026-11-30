@@ -16,6 +16,7 @@ type SearchParams = {
   maxDetour?: string;
   showIgnored?: string;
   imported?: string;
+  returnTo?: string;
 };
 
 type OSMVenue = {
@@ -109,6 +110,12 @@ export default async function DiscoverLocationsPage({
   searchParams: Promise<SearchParams>;
 }) {
   const params = await searchParams;
+  const previousPage =
+    typeof params.returnTo === "string" &&
+    /^\/admin(?:\/[^?#\\]*)?(?:\?[^#]*)?$/.test(params.returnTo)
+      ? params.returnTo
+      : null;
+  const backHref = previousPage ?? "/admin/locations";
 
   const mode = params.mode === "tour" ? "tour" : "area";
   const place = String(params.place || "").trim();
@@ -677,6 +684,7 @@ export default async function DiscoverLocationsPage({
     endShowId,
     maxDetourKm,
     showIgnored,
+    previousPage,
   });
 
  const mapMarkers = rows.map((row) => ({
@@ -703,30 +711,17 @@ export default async function DiscoverLocationsPage({
   const hasResultsSearch = hasAreaSearch || hasTourSearch;
 
   return (
-    <main className="text-zinc-950">
-      <div className="space-y-5">
-        {/* HEADER */}
-        <header className="flex flex-col gap-4 px-1 py-1 md:flex-row md:items-end md:justify-between">
-          <div>
-            <p className="text-xs font-black uppercase tracking-[0.18em] text-zinc-400">
-              PRIMAKAVI · BOOKING CRM
-            </p>
-
-            <h1 className="mt-1 text-4xl font-black tracking-tight md:text-5xl">
-              Locations entdecken
-            </h1>
-
-            <p className="mt-1.5 text-sm text-zinc-500 md:text-base">
-              Neue Spielstätten finden, Tourlücken clever nutzen und bekannte
-              Locations sofort erkennen.
-            </p>
-          </div>
-
+    <div className="min-w-0 text-zinc-950">
+      <div className="space-y-5 sm:space-y-6">
+        <header className="flex items-center justify-between gap-3 px-1 py-1">
+          <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">
+            Locations entdecken
+          </h1>
           <Link
-            href="/admin/locations"
-            className="inline-flex items-center justify-center rounded-full bg-white px-5 py-3 text-sm font-black text-zinc-600 shadow-sm ring-1 ring-black/5 transition hover:bg-[#f7f3eb] hover:text-zinc-950"
+            href={backHref}
+            className="inline-flex shrink-0 items-center justify-center rounded-full bg-white px-4 py-2 text-sm font-bold text-zinc-700 shadow-sm ring-1 ring-black/10 transition hover:bg-[#f7f3eb] hover:text-zinc-950"
           >
-            ← Alle Locations
+            ← Zurück
           </Link>
         </header>
 
@@ -734,7 +729,7 @@ export default async function DiscoverLocationsPage({
         <section className="rounded-[1.7rem] bg-white p-4 shadow-lg shadow-black/[0.03] ring-1 ring-black/5">
           <div className="mb-4 inline-flex rounded-xl bg-[#fbf7ef] p-1 ring-1 ring-black/5">
             <Link
-              href="/admin/locations/discover?mode=area"
+              href={`/admin/locations/discover?${new URLSearchParams({ mode: "area", ...(previousPage ? { returnTo: previousPage } : {}) })}`}
               className={`rounded-lg px-4 py-2 text-xs font-black transition ${
                 mode === "area"
                   ? "bg-white text-zinc-950 shadow-sm ring-1 ring-black/5"
@@ -745,7 +740,7 @@ export default async function DiscoverLocationsPage({
             </Link>
 
             <Link
-              href="/admin/locations/discover?mode=tour"
+              href={`/admin/locations/discover?${new URLSearchParams({ mode: "tour", ...(previousPage ? { returnTo: previousPage } : {}) })}`}
               className={`rounded-lg px-4 py-2 text-xs font-black transition ${
                 mode === "tour"
                   ? "bg-lime-300 text-zinc-950 shadow-sm ring-1 ring-black/5"
@@ -762,6 +757,7 @@ export default async function DiscoverLocationsPage({
               className="grid gap-3 xl:grid-cols-[minmax(260px,1fr)_160px_190px_auto]"
             >
               <input type="hidden" name="mode" value="area" />
+              {previousPage && <input type="hidden" name="returnTo" value={previousPage} />}
 
               <label className="grid gap-1.5">
                 <span className="px-1 text-[11px] font-black uppercase tracking-[0.1em] text-zinc-400">
@@ -813,6 +809,7 @@ export default async function DiscoverLocationsPage({
               className="grid gap-3 xl:grid-cols-[minmax(260px,1fr)_minmax(260px,1fr)_160px_190px_auto]"
             >
               <input type="hidden" name="mode" value="tour" />
+              {previousPage && <input type="hidden" name="returnTo" value={previousPage} />}
 
               <ShowSelect
                 label="Von · Start-Show"
@@ -1172,10 +1169,9 @@ export default async function DiscoverLocationsPage({
         )}
 
         {!hasResultsSearch && (
-          <section className="rounded-[1.7rem] bg-white p-8 shadow-lg shadow-black/[0.03] ring-1 ring-black/5">
+          <section className="rounded-[1.7rem] bg-white px-4 py-5 shadow-lg shadow-black/[0.03] ring-1 ring-black/5">
             <div className="mx-auto max-w-2xl text-center">
-              <div className="text-4xl">{mode === "tour" ? "🚐" : "✨"}</div>
-              <h2 className="mt-4 text-xl font-black">
+              <h2 className="text-base font-bold">
                 {mode === "tour"
                   ? "Welche Tourlücke wollen wir clever nutzen?"
                   : "Wo möchtest du neue Locations finden?"}
@@ -1189,7 +1185,7 @@ export default async function DiscoverLocationsPage({
           </section>
         )}
       </div>
-    </main>
+    </div>
   );
 }
 
@@ -2199,6 +2195,7 @@ function buildReturnUrl({
   endShowId,
   maxDetourKm,
   showIgnored,
+  previousPage,
 }: {
   mode: "area" | "tour";
   place: string;
@@ -2208,9 +2205,11 @@ function buildReturnUrl({
   endShowId: string;
   maxDetourKm: number;
   showIgnored: boolean;
+  previousPage: string | null;
 }) {
   const search = new URLSearchParams();
   search.set("mode", mode);
+  if (previousPage) search.set("returnTo", previousPage);
 
   if (mode === "area") {
     if (place) search.set("place", place);

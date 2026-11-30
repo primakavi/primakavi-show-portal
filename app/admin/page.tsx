@@ -1,3 +1,6 @@
+import { loadShowPaymentTotals } from "@/app/lib/show-payments";
+import { berlinToday, showBilling } from "@/app/lib/show-closure";
+import CompetitionDeadlines from "./acquisition/applications/CompetitionDeadlines";
 import Link from "next/link";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/app/lib/supabase/server";
@@ -39,12 +42,13 @@ export default async function AdminDashboardPage() {
       ? `${appUrl.replace(/^https?:\/\//, "webcal://").replace(/\/$/, "")}/api/calendar/sonja/${sonjaCalendarToken}`
       : undefined;
 
-  const today = dateOnly(new Date());
+  const today = berlinToday();
 
   const [
     { data: showsRaw, error: showsError },
     { data: acquisitionRaw, error: acquisitionError },
     { data: venuesRaw, error: venuesError },
+    { data: organizersRaw, error: organizersError },
     { data: absencesRaw, error: absencesError },
   ] = await Promise.all([
     supabaseAdmin
@@ -59,6 +63,10 @@ export default async function AdminDashboardPage() {
         show_date,
         internal_status,
         billing_status,
+        invoice_sent,
+        invoice_amount,
+        fee_model,
+        fee_base_amount,
         follow_up_date,
         markus_included
       `)
@@ -69,6 +77,7 @@ export default async function AdminDashboardPage() {
       .select(`
         id,
         venue_id,
+        organizer_id,
         program,
         status,
         priority,
@@ -88,6 +97,8 @@ export default async function AdminDashboardPage() {
       `)
       .order("name", { ascending: true }),
 
+    supabaseAdmin.from("organizers").select("id, name, city"),
+
     supabaseAdmin
       .schema("booking")
       .from("artist_unavailability")
@@ -98,9 +109,18 @@ export default async function AdminDashboardPage() {
   if (showsError) throw new Error(showsError.message);
   if (acquisitionError) throw new Error(acquisitionError.message);
   if (venuesError) throw new Error(venuesError.message);
+  if (organizersError) throw new Error(organizersError.message);
   if (absencesError) throw new Error(absencesError.message);
 
-  const shows = showsRaw || [];
+  const pastInvoiced = (showsRaw ?? []).filter((show) =>
+    show.invoice_sent && show.show_date && show.show_date < today &&
+    !["abgesagt", "option"].includes(show.internal_status)
+  );
+  const paidByShow = await loadShowPaymentTotals(pastInvoiced.map((show) => show.id));
+  const shows = (showsRaw ?? []).map((show) => {
+    const billing = showBilling(show, paidByShow.get(show.id) ?? 0);
+    return { ...show, billing_status: billing.exempt ? "nicht_relevant" : billing.payment ? "bezahlt" : "offen" };
+  });
   const acquisition = acquisitionRaw || [];
   const venues = venuesRaw || [];
   const absences = absencesRaw || [];
@@ -108,6 +128,8 @@ export default async function AdminDashboardPage() {
   const venueMap = new Map(
     venues.map((venue: any) => [venue.id, venue])
   );
+
+  const organizerMap = new Map((organizersRaw ?? []).map(organizer => [organizer.id, organizer]));
 
   const activeAcquisition = acquisition.filter((item: any) => {
     if (item.archived_at) return false;
@@ -143,72 +165,37 @@ export default async function AdminDashboardPage() {
       String(a.next_follow_up_at).localeCompare(String(b.next_follow_up_at))
     );
 
-  const dueAcquisition = [...overdueAcquisition, ...todayAcquisition];
-
+  const dueAcquisition = [...todayAcquisition, ...overdueAcquisition];
   const unlinkedShows = shows.filter((show: any) => !show.venue_id);
 
   const upcomingShows = shows
     .filter((show: any) => show.show_date && show.show_date >= today)
-    .slice(0, 6);
+    .slice(0, 12);
+
+  const upcomingCast = upcomingShows.length
+    ? await supabaseAdmin.schema("booking").from("show_cast")
+        .select("show_id, name")
+        .in("show_id", upcomingShows.map((show) => show.id))
+    : null;
+
+  const markusShowIds = new Set(
+    (upcomingCast?.data ?? [])
+      .filter(({ name }) => /markus schell/i.test(name ?? ""))
+      .map(({ show_id }) => show_id)
+  );
 
   const attentionItems = buildAttentionItems(shows, activeAcquisition, today).slice(0, 5);
 
   return (
     <div className="space-y-5 text-zinc-950 sm:space-y-6">
-      <header className="flex flex-col gap-5 px-1 py-3 md:flex-row md:items-end md:justify-between">
-        <div>
-          <p className="text-xs font-black uppercase tracking-[0.18em] text-zinc-400">
-            primakavi · booking crm
-          </p>
-
-          <h1 className="mt-2 text-5xl font-black tracking-tight">
-            Dashboard
-          </h1>
-
-          <p className="mt-2 text-zinc-500">
-            Was steht als Nächstes an?
-          </p>
-        </div>
-
-        <div className="rounded-full border border-black/10 bg-white px-5 py-3 text-sm font-black text-zinc-600">
+      <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-1 py-1">
+        <h1 className="text-3xl font-bold tracking-tight">Dashboard</h1>
+        <p className="rounded-full border border-black/10 bg-white px-3 py-1.5 text-xs font-semibold text-zinc-600">
           {formatLongDate(new Date())}
-        </div>
+        </p>
       </header>
 
-      <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard
-          icon="🎭"
-          value={shows.length}
-          label="Shows"
-          subline="insgesamt"
-        />
-        <StatCard
-          icon="🎯"
-          value={activeAcquisition.length}
-          label="aktive Akquise"
-          subline={`${dueAcquisition.length} heute fällig`}
-        />
-        <StatCard
-          icon="⏰"
-          value={dueAcquisition.length}
-          label="Wiedervorlagen"
-          subline={
-            dueAcquisition.length
-              ? `${dueAcquisition.filter((item: any) => item.next_follow_up_at < today).length} davon überfällig`
-              : "nichts fällig"
-          }
-          alert={dueAcquisition.length > 0}
-        />
-        <StatCard
-          icon="🔗"
-          value={unlinkedShows.length}
-          label="Shows ohne Location"
-          subline={`von ${shows.length} Shows`}
-          alert={unlinkedShows.length > 0}
-        />
-      </section>
-
-      <section className="grid gap-6 xl:grid-cols-2">
+      <div className="grid gap-6 xl:grid-cols-2">
         <DashboardCard
           title="Nächste Shows"
           icon="📅"
@@ -222,60 +209,67 @@ export default async function AdminDashboardPage() {
           }
         >
           {upcomingShows.length ? (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="border-b border-black/5 text-[10px] font-black uppercase tracking-[0.16em] text-zinc-400">
-                  <tr>
-                    <th className="pb-3 pr-4">Datum</th>
-                    <th className="pb-3 pr-4">Location</th>
-                    <th className="pb-3 pr-4">Programm</th>
-                  </tr>
-                </thead>
+            <div className="relative min-h-0 grow">
+              <div role="region" aria-label="Kommende Shows" tabIndex={0} className="max-h-96 overflow-auto xl:absolute xl:inset-0 xl:max-h-none">
+                <table className="w-full text-left text-sm">
+                  <thead className="sticky top-0 z-10 border-b bg-white border-black/5 text-[10px] font-black uppercase tracking-[0.16em] text-zinc-400">
+                    <tr>
+                      <th className="pb-3 pr-4">Datum</th>
+                      <th className="pb-3 pr-4">Location</th>
+                      <th className="pb-3 pr-4">Programm</th>
+                    </tr>
+                  </thead>
 
-                <tbody className="divide-y divide-zinc-100">
-                  {upcomingShows.map((show: any) => (
-                  <tr
-                    key={show.id}
-                    className="group transition hover:bg-[#fbf7ef]"
-                  >
-                    <td className="p-0 font-bold text-zinc-700">
-                      <Link
-                        href={`/admin/shows/${show.id}`}
-                        className="block h-full py-3 pr-4"
-                      >
-                        {formatDate(show.show_date)}
-                      </Link>
-                    </td>
+                  <tbody className="divide-y divide-zinc-100">
+                    {upcomingShows.map((show: any) => (
+                    <tr
+                      key={show.id}
+                      className="group transition hover:bg-[#fbf7ef]"
+                    >
+                      <td className="p-0 font-bold text-zinc-700">
+                        <Link
+                          href={`/admin/shows/${show.id}`}
+                          className="block h-full py-3 pr-4"
+                        >
+                          {formatDate(show.show_date)}
+                        </Link>
+                      </td>
 
-                    <td className="p-0">
-                      <Link
-                        href={`/admin/shows/${show.id}`}
-                        className="block h-full py-3 pr-4"
-                      >
-                        <p className="font-black text-zinc-950">
-                          {show.venue || "Location offen"}
-                        </p>
-                        {show.city && (
-                          <p className="mt-0.5 text-xs font-semibold text-zinc-400">
-                            {show.city}
+                      <td className="p-0">
+                        <Link
+                          href={`/admin/shows/${show.id}`}
+                          className="block h-full py-3 pr-4"
+                        >
+                          <p className="font-black text-zinc-950">
+                            {show.venue || "Location offen"}
                           </p>
-                        )}
-                      </Link>
-                    </td>
+                          {show.city && (
+                            <p className="mt-0.5 text-xs font-semibold text-zinc-400">
+                              {show.city}
+                            </p>
+                          )}
+                        </Link>
+                      </td>
 
-                    <td className="p-0 font-semibold text-zinc-700">
-                      <Link
-                        href={`/admin/shows/${show.id}`}
-                        className="block h-full py-3 pr-4"
-                      >
-                        {show.program || "–"}
-                      </Link>
-                    </td>
+                      <td className="p-0 font-semibold text-zinc-700">
+                        <Link
+                          href={`/admin/shows/${show.id}`}
+                          className="block h-full py-3 pr-4"
+                        >
+                          {show.program || "–"}
+                          <span className="mt-0.5 block text-xs font-medium text-zinc-600">
+                            {show.markus_included === true || markusShowIds.has(show.id)
+                              ? "Mit Markus"
+                              : upcomingCast?.error ? "Besetzung nicht verfügbar" : "Solo"}
+                          </span>
+                        </Link>
+                      </td>
 
-                  </tr>
-                ))}
-                </tbody>
-              </table>
+                    </tr>
+                  ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           ) : (
             <EmptyState text="Keine kommenden Shows eingetragen." />
@@ -296,64 +290,35 @@ export default async function AdminDashboardPage() {
             sonjaCalendarUrl={sonjaCalendarUrl}
           />
         </DashboardCard>
-      </section>
 
-
-      <section className={`grid gap-6 ${isAdmin ? "xl:grid-cols-2" : ""}`}>
         <DashboardCard
           title="Akquise-Wiedervorlagen"
           icon="⏰"
           action={
             <Link
-              href="/admin/acquisition"
+              href="/admin/acquisition/follow-ups"
               className="text-sm font-black text-zinc-700 underline underline-offset-4"
             >
-              Alle Akquise →
+              Alle Wiedervorlagen →
             </Link>
           }
         >
-          {overdueAcquisition.length ||
-          todayAcquisition.length ||
-          upcomingFollowUps.length ? (
-            <div className="space-y-5">
-              <FollowUpSection
-                title="Überfällig"
-                icon="🔥"
-                items={overdueAcquisition}
-                venueMap={venueMap}
-                today={today}
-                emptyText="Nichts überfällig."
-                critical
-              />
-
-              <FollowUpSection
-                title="Heute"
-                icon="📅"
-                items={todayAcquisition}
-                venueMap={venueMap}
-                today={today}
-                emptyText="Heute nichts fällig."
-              />
-
-              <FollowUpSection
-                title="Nächste 7 Tage"
-                icon="⏭"
-                items={upcomingFollowUps}
-                venueMap={venueMap}
-                today={today}
-                emptyText="In den nächsten 7 Tagen nichts geplant."
-              />
-            </div>
-          ) : (
-            <div className="rounded-2xl bg-emerald-50 px-5 py-4 text-sm font-black text-emerald-700">
-              ✓ Keine Akquise-Wiedervorlagen offen.
-            </div>
+          <p className="mb-3 flex flex-wrap gap-x-4 gap-y-1 text-sm font-semibold text-zinc-600">
+            <span>{todayAcquisition.length} heute fällig</span>
+            <span className={overdueAcquisition.length ? "text-red-700" : undefined}>
+              {overdueAcquisition.length} überfällig
+            </span>
+            <span>{upcomingFollowUps.length} in den nächsten 7 Tagen</span>
+          </p>
+          {dueAcquisition.length > 0 && (
+            <FollowUpList items={dueAcquisition.slice(0, 3)} venueMap={venueMap} organizerMap={organizerMap} today={today} />
           )}
         </DashboardCard>
 
         <DashboardCard
           title="Aufmerksamkeit"
           icon="⚠️"
+          badge={String(attentionItems.length)}
         >
           {attentionItems.length ? (
             <div className="divide-y divide-zinc-100">
@@ -385,7 +350,9 @@ export default async function AdminDashboardPage() {
             </div>
           )}
         </DashboardCard>
-      </section>
+      </div>
+
+      <CompetitionDeadlines />
 
       {isAdmin && unlinkedShows.length > 0 && (
         <details className="mt-2 rounded-[1.3rem] bg-white px-5 py-4 shadow-sm ring-1 ring-black/5">
@@ -430,6 +397,7 @@ export default async function AdminDashboardPage() {
           </div>
         </details>
       )}
+
     </div>
   );
 }
@@ -467,17 +435,14 @@ async function createAbsenceAction(formData: FormData) {
     throw new Error("Bitte einen gültigen Zeitraum wählen.");
   }
 
-  const { error } = await supabaseAdmin
-    .schema("booking")
-    .from("artist_unavailability")
-    .insert({
-      person,
-      start_date: startDate,
-      end_date: endDate,
-      reason,
-      note,
-      created_by: user.id,
-    });
+  const { error } = await supabaseAdmin.rpc("create_artist_unavailability_once", {
+    p_person: person,
+    p_start_date: startDate,
+    p_end_date: endDate,
+    p_reason: reason,
+    p_note: note,
+    p_created_by: user.id,
+  });
 
   if (error) throw new Error(error.message);
 
@@ -567,49 +532,6 @@ async function linkShowToVenueAction(formData: FormData) {
   revalidatePath(`/admin/shows/${showId}`);
 }
 
-function StatCard({
-  icon,
-  value,
-  label,
-  subline,
-  alert = false,
-}: {
-  icon: string;
-  value: number;
-  label: string;
-  subline: string;
-  alert?: boolean;
-}) {
-  return (
-    <div className="h-[70px] rounded-[20px] bg-white px-[18px] shadow-lg shadow-black/[0.03] ring-1 ring-black/5">
-      <div className="flex h-full items-center gap-3">
-        <div className="shrink-0 text-[24px] leading-none">
-          {icon}
-        </div>
-
-        <div className="min-w-0">
-          <div className="flex items-baseline gap-2">
-            <p className="text-[20px] font-black leading-none text-zinc-950">
-              {value}
-            </p>
-            <p className="truncate text-[11px] font-black leading-none text-zinc-800">
-              {label}
-            </p>
-          </div>
-
-          <p
-            className={`mt-1 truncate text-[11px] font-semibold leading-none ${
-              alert ? "text-red-500" : "text-zinc-400"
-            }`}
-          >
-            {subline}
-          </p>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 function DashboardCard({
   title,
   icon,
@@ -624,7 +546,7 @@ function DashboardCard({
   children: React.ReactNode;
 }) {
   return (
-    <section className="rounded-[1.7rem] bg-white p-6 shadow-lg shadow-black/[0.03] ring-1 ring-black/5">
+    <section className="flex min-w-0 flex-col rounded-[1.7rem] bg-white p-6 shadow-lg shadow-black/[0.03] ring-1 ring-black/5">
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <span className="text-2xl">{icon}</span>
@@ -714,96 +636,67 @@ function AcquisitionStatusBadge({ status }: { status?: string | null }) {
   );
 }
 
-function FollowUpSection({
-  title,
-  icon,
+function FollowUpList({
   items,
   venueMap,
+  organizerMap,
   today,
-  emptyText,
-  critical = false,
 }: {
-  title: string;
-  icon: string;
   items: any[];
   venueMap: Map<any, any>;
+  organizerMap: Map<string, { name: string | null; city: string | null }>;
   today: string;
-  emptyText: string;
-  critical?: boolean;
 }) {
   return (
-    <div>
-      <div className="mb-2 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          <span className="text-sm">{icon}</span>
-          <h3 className="text-sm font-black text-zinc-900">{title}</h3>
-        </div>
+    <div className="divide-y divide-zinc-100 rounded-[1.15rem] ring-1 ring-black/5">
+    {items.map((item: any) => {
+      const target = item.organizer_id
+        ? organizerMap.get(item.organizer_id)
+        : venueMap.get(item.venue_id);
+      const isOverdue =
+        item.next_follow_up_at && item.next_follow_up_at < today;
 
-        <span
-          className={`rounded-full px-2.5 py-1 text-[10px] font-black ${
-            critical && items.length
-              ? "bg-red-50 text-red-500"
-              : "bg-zinc-100 text-zinc-500"
-          }`}
+      return (
+        <Link
+          key={item.id}
+          href={`/admin/acquisition/${item.id}`}
+          className="grid gap-2 px-4 py-3 transition hover:bg-[#fbf7ef] sm:grid-cols-[1.15fr_1fr_auto] sm:items-center"
         >
-          {items.length}
-        </span>
-      </div>
+          <div className="min-w-0">
+            <p className="truncate text-sm font-black text-zinc-950">
+              {target?.name || (item.organizer_id ? "Veranstalter" : "Location")}
+            </p>
+            <p className="mt-0.5 truncate text-xs font-semibold text-zinc-400">
+              {[target?.city, item.program].filter(Boolean).join(" · ") || "–"}
+            </p>
+          </div>
 
-      {items.length ? (
-        <div className="divide-y divide-zinc-100 rounded-[1.15rem] ring-1 ring-black/5">
-          {items.map((item: any) => {
-            const venue = venueMap.get(item.venue_id);
-            const isOverdue =
-              item.next_follow_up_at && item.next_follow_up_at < today;
+          <div className="min-w-0">
+            <p className="text-[10px] font-black uppercase tracking-[0.12em] text-zinc-400">
+              Nächster Schritt
+            </p>
+            <p className="mt-0.5 truncate text-sm font-bold text-zinc-700">
+              {item.next_step || "Nachfassen"}
+            </p>
+          </div>
 
-            return (
-              <Link
-                key={item.id}
-                href={`/admin/acquisition/${item.id}`}
-                className="grid gap-2 px-4 py-3 transition hover:bg-[#fbf7ef] sm:grid-cols-[1.15fr_1fr_auto] sm:items-center"
-              >
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-black text-zinc-950">
-                    {venue?.name || "Location"}
-                  </p>
-                  <p className="mt-0.5 truncate text-xs font-semibold text-zinc-400">
-                    {[venue?.city, item.program].filter(Boolean).join(" · ") || "–"}
-                  </p>
-                </div>
-
-                <div className="min-w-0">
-                  <p className="text-[10px] font-black uppercase tracking-[0.12em] text-zinc-400">
-                    Nächster Schritt
-                  </p>
-                  <p className="mt-0.5 truncate text-sm font-bold text-zinc-700">
-                    {item.next_step || "Nachfassen"}
-                  </p>
-                </div>
-
-                <div className="flex items-center gap-2 sm:justify-end">
-                  <span
-                    className={`whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-black ${
-                      isOverdue
-                        ? "bg-red-50 text-red-500"
-                        : item.next_follow_up_at === today
-                          ? "bg-amber-100 text-amber-700"
-                          : "bg-zinc-100 text-zinc-600"
-                    }`}
-                  >
-                    {formatDate(item.next_follow_up_at)}
-                  </span>
-                  <span className="text-zinc-300">→</span>
-                </div>
-              </Link>
-            );
-          })}
-        </div>
-      ) : (
-        <p className="rounded-xl bg-[#fbf7ef] px-4 py-3 text-xs font-bold text-zinc-400">
-          {emptyText}
-        </p>
-      )}
+          <div className="flex items-center gap-2 sm:justify-end">
+            <span
+              className={`whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-black ${
+                isOverdue
+                  ? "bg-red-50 text-red-500"
+                  : item.next_follow_up_at === today
+                    ? "bg-amber-100 text-amber-700"
+                    : "bg-zinc-100 text-zinc-600"
+              }`}
+            >
+              {formatDate(item.next_follow_up_at)}
+            </span>
+            <span className="text-zinc-300">→</span>
+          </div>
+        </Link>
+      );
+    })}
     </div>
   );
 }
@@ -832,6 +725,7 @@ function buildAttentionItems(
     if (
       show.show_date &&
       show.show_date < today &&
+      !["abgesagt", "option"].includes(show.internal_status) &&
       !["bezahlt", "nicht_relevant"].includes(
         String(show.billing_status || "").toLowerCase()
       )

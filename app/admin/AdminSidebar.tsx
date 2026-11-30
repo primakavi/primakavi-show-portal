@@ -2,19 +2,20 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
-import { BarChart3, ChevronDown, Clapperboard, ContactRound, LayoutDashboard, Target, UsersRound } from "lucide-react";
+import { BarChart3, ChevronDown, Clapperboard, Clock, ContactRound, LayoutDashboard, List, Mail, MapPin, Piano, Target, Trophy, UsersRound } from "lucide-react";
 
-type NavItem = { href: string; label: string; active?: (path: string) => boolean };
+type NavItem = { href: string; label: string; icon?: ReactNode; active?: (path: string) => boolean };
 type GroupId = "acquisition" | "contacts" | "shows" | "crew";
 
 const groups: { id: GroupId; title: string; icon: ReactNode; items: NavItem[] }[] = [
   { id: "acquisition", title: "Akquise", icon: <Target size={21} />, items: [
-    { href: "/admin/acquisition", label: "Alle Akquisen", active: p => p.startsWith("/admin/acquisition") },
-    { href: "/admin/mail", label: "Mail-Zentrale" },
-    { href: "/admin/acquisition", label: "Wiedervorlagen", active: () => false },
-    { href: "/admin/locations/discover", label: "Locations entdecken", active: p => p.startsWith("/admin/locations/discover") },
+    { href: "/admin/acquisition", label: "Alle Akquisen", icon: <List size={15} className="shrink-0" aria-hidden="true" />, active: p => p.startsWith("/admin/acquisition") && p !== "/admin/acquisition/follow-ups" && p !== "/admin/acquisition/applications" },
+    { href: "/admin/acquisition/follow-ups", label: "Wiedervorlagen", icon: <Clock size={15} className="shrink-0" aria-hidden="true" /> },
+    { href: "/admin/mail", label: "Mail-Zentrale", icon: <Mail size={15} className="shrink-0" aria-hidden="true" /> },
+    { href: "/admin/locations/discover", label: "Locations entdecken", icon: <MapPin size={15} className="shrink-0" aria-hidden="true" />, active: p => p.startsWith("/admin/locations/discover") },
+    { href: "/admin/acquisition/applications", label: "Wettbewerbe", icon: <Trophy size={15} className="shrink-0" aria-hidden="true" /> },
   ] },
   { id: "contacts", title: "Kontakte", icon: <ContactRound size={21} />, items: [
     { href: "/admin/locations", label: "Locations", active: p => p === "/admin/locations" || (p.startsWith("/admin/locations/") && !p.startsWith("/admin/locations/discover")) },
@@ -25,8 +26,7 @@ const groups: { id: GroupId; title: string; icon: ReactNode; items: NavItem[] }[
     { href: "/admin/tourkarte", label: "Tourkarte", active: p => p.startsWith("/admin/tourkarte") },
   ] },
   { id: "crew", title: "Crew", icon: <UsersRound size={21} />, items: [
-    { href: "/admin/markus", label: "Markus", active: p => p === "/admin/markus" },
-    { href: "/admin/markus/tourkarte", label: "Markus-Karte", active: p => p.startsWith("/admin/markus/tourkarte") },
+    { href: "/admin/markus", label: "Markus", icon: <Piano size={15} className="shrink-0" aria-hidden="true" />, active: p => p === "/admin/markus" },
   ] },
 ];
 
@@ -108,6 +108,7 @@ function MainLink({ href, label, icon, active }: { href: string; label: string; 
 }
 
 function NavGroup({ title, icon, open, onToggle, items, pathname }: { title: string; icon: ReactNode; open: boolean; onToggle: () => void; items: NavItem[]; pathname: string }) {
+  const searchParams = useSearchParams();
   const groupActive = items.some(item => (item.active ? item.active(pathname) : pathname === item.href));
   return (
     <section>
@@ -116,10 +117,15 @@ function NavGroup({ title, icon, open, onToggle, items, pathname }: { title: str
         <span className="flex-1">{title}</span>
         <ChevronDown size={17} className={`text-zinc-400 transition-transform ${open ? "rotate-180" : ""}`} />
       </button>
-      {open && <div className="ml-[54px] mt-1 space-y-0.5 pb-1">
+      {open && <div className={`mt-1 space-y-0.5 pb-1 ${items.some(item => item.icon) ? "ml-[31px]" : "ml-[54px]"}`}>
         {items.map(item => {
           const active = item.active ? item.active(pathname) : pathname === item.href;
-          return <Link key={`${item.href}-${item.label}`} href={item.href} aria-current={active ? "page" : undefined} className={`block rounded-lg px-3 py-2 text-[14px] font-semibold transition ${active ? "bg-[#f1eee7] text-zinc-950" : "text-zinc-500 hover:bg-[#f7f3eb] hover:text-zinc-950"}`}>{item.label}</Link>;
+          const query = searchParams.toString();
+          const href = (item.href === "/admin/locations/discover" || item.href === "/admin/acquisition/applications") && !active
+            ? `${item.href}?${new URLSearchParams({ returnTo: query ? `${pathname}?${query}` : pathname })}`
+            : item.href;
+          const activeClass = item.label === "Markus" ? "bg-[#f7f3eb] text-zinc-950" : "bg-[#f1eee7] text-zinc-950";
+          return <Link key={`${item.href}-${item.label}`} href={href} aria-current={active ? "page" : undefined} className={`flex items-center gap-2 rounded-lg px-3 py-2 text-[14px] font-semibold transition ${active ? activeClass : "text-zinc-500 hover:bg-[#f7f3eb] hover:text-zinc-950"}`}>{item.icon}<span>{item.label}</span></Link>;
         })}
       </div>}
     </section>

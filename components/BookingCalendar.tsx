@@ -29,6 +29,7 @@ type Props = {
   createAction?: (formData: FormData) => void | Promise<void>;
   deleteAction?: (formData: FormData) => void | Promise<void>;
   sonjaCalendarUrl?: string;
+  onShowClick?: (id: string) => void;
 };
 
 const WEEKDAYS = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
@@ -41,6 +42,7 @@ export default function BookingCalendar({
   createAction,
   deleteAction,
   sonjaCalendarUrl,
+  onShowClick,
 }: Props) {
   const today = new Date();
   const [cursor, setCursor] = useState(
@@ -76,10 +78,12 @@ export default function BookingCalendar({
     const first = new Date(year, month, 1);
     const last = new Date(year, month + 1, 0);
     const leading = (first.getDay() + 6) % 7;
+    const dayCount = last.getDate();
 
     return [
       ...Array.from({ length: leading }, () => null),
-      ...Array.from({ length: last.getDate() }, (_, i) => i + 1),
+      ...Array.from({ length: dayCount }, (_, i) => i + 1),
+      ...Array.from({ length: 42 - leading - dayCount }, () => null),
     ];
   }, [year, month]);
 
@@ -284,13 +288,13 @@ export default function BookingCalendar({
         ))}
       </div>
 
-      <div className="grid grid-cols-7 overflow-hidden rounded-2xl border border-black/[0.06] bg-white">
+      <div className="grid grid-cols-7 grid-rows-[repeat(6,76px)] overflow-hidden rounded-2xl border border-black/[0.06] bg-white">
         {days.map((day, index) => {
           if (!day) {
             return (
               <div
                 key={`empty-${index}`}
-                className="min-h-[62px] border-b border-r border-black/[0.04] bg-zinc-50/40"
+                className="border-b border-r border-black/[0.04] bg-zinc-50/40"
               />
             );
           }
@@ -304,7 +308,7 @@ export default function BookingCalendar({
             <div
               key={isoForDay(day)}
               className={[
-                "relative min-h-[62px] border-b border-r border-black/[0.04] p-1.5",
+                "relative border-b border-r border-black/[0.04] p-1.5",
                 todayFlag ? "bg-lime-50/70" : "bg-white",
               ].join(" ")}
             >
@@ -320,16 +324,16 @@ export default function BookingCalendar({
               </div>
 
               <div className="space-y-1">
-                {dayShows.slice(0, 1).map((show) => (
-                  <Link
-                    key={show.id}
-                    href={`/admin/shows/${show.id}`}
-                    title={[show.venue || show.program || "Show", show.city, show.program].filter(Boolean).join(" · ")}
-                    className="block truncate rounded-md bg-lime-100 px-1.5 py-1 text-[9px] font-black leading-none text-lime-800 transition hover:bg-lime-200"
-                  >
-                    🎭 {show.city || show.venue || show.program || "Show"}
-                  </Link>
-                ))}
+                {dayShows.slice(0, 1).map((show) => {
+                  const title = [show.venue || show.program || "Show", show.city, show.program].filter(Boolean).join(" · ");
+                  const label = `🎭 ${show.city || show.venue || show.program || "Show"}`;
+                  const className = "block max-w-full truncate rounded-md bg-lime-100 px-1.5 py-0.5 text-left text-[9px] font-black leading-none text-lime-800 transition hover:bg-lime-200";
+                  return onShowClick ? (
+                    <button key={show.id} type="button" title={title} className={className} onClick={() => onShowClick(show.id)}>{label}</button>
+                  ) : (
+                    <Link key={show.id} href={`/admin/shows/${show.id}`} title={title} className={className}>{label}</Link>
+                  );
+                })}
                 {dayAbsences.slice(0, Math.max(0, 2 - dayShows.length)).map((absence) => (
                   <button
                     type="button"
@@ -340,7 +344,7 @@ export default function BookingCalendar({
                     }}
                     title={absence.person === "sonja" ? "Sonja nicht verfügbar" : "Markus nicht verfügbar"}
                     className={[
-                      "block w-full truncate rounded-md px-1.5 py-1 text-left text-[9px] font-black leading-none transition",
+                      "block w-full truncate rounded-md px-1.5 py-0.5 text-left text-[9px] font-black leading-none transition",
                       absence.person === "sonja"
                         ? "bg-pink-100 text-pink-700 hover:bg-pink-200"
                         : "bg-blue-100 text-blue-700 hover:bg-blue-200",
@@ -349,8 +353,8 @@ export default function BookingCalendar({
                     🔒 {absence.person === "sonja" ? "Sonja" : "Markus"}
                   </button>
                 ))}
-                {dayShows.length + dayAbsences.length > 2 && (
-                  <div className="px-1 text-[8px] font-black text-zinc-400">+{dayShows.length + dayAbsences.length - 2}</div>
+                {totalMarkers > 2 && (
+                  <div className="px-1 text-[8px] font-black text-zinc-400">+{totalMarkers - 2}</div>
                 )}
               </div>
             </div>

@@ -14,6 +14,59 @@ type Venue = {
   postal_code?: string | null;
 };
 
+export function ShowLocationEditor({
+  venues,
+  venueId,
+  venueName,
+  city,
+  address,
+}: {
+  venues: Venue[];
+  venueId?: string | null;
+  venueName?: string | null;
+  city?: string | null;
+  address?: string | null;
+}) {
+  const [mode, setMode] = useState(!venueId && venueName?.trim() ? "manual" : "linked");
+  const inputClass = "h-11 w-full rounded-xl border border-zinc-300 bg-white px-3 text-sm font-bold text-zinc-900";
+
+  return (
+    <div className="grid gap-2">
+      <select
+        name="show_location_mode"
+        aria-label="Art des Spielorts"
+        value={mode}
+        onChange={(event) => setMode(event.target.value)}
+        className={inputClass}
+      >
+        <option value="linked">Bestehende Spielstätte auswählen</option>
+        <option value="manual">Spielort frei eingeben</option>
+      </select>
+
+      <fieldset disabled={mode !== "linked"} hidden={mode !== "linked"}>
+        <LocationCombobox venues={venues} defaultValue={venueId} hideLabel hideHint />
+      </fieldset>
+
+      <fieldset disabled={mode !== "manual"} hidden={mode !== "manual"}>
+        <div className="grid gap-2">
+          <label className="grid gap-1 text-xs font-black text-zinc-500">
+            Spielort
+            <input name="show_location_name" defaultValue={venueName ?? ""} required className={inputClass} />
+          </label>
+          <label className="grid gap-1 text-xs font-black text-zinc-500">
+            Stadt / Gemeinde (optional)
+            <input name="show_location_city" defaultValue={city ?? ""} className={inputClass} />
+          </label>
+          <label className="grid gap-1 text-xs font-black text-zinc-500">
+            Anschrift (optional)
+            <input name="show_location_address" defaultValue={address ?? ""} className={inputClass} />
+          </label>
+        </div>
+      </fieldset>
+    </div>
+  );
+}
+
 export default function LocationCombobox({
   venues,
   defaultValue,

@@ -1,5 +1,6 @@
 "use client";
 
+import { isShowSonja } from "@/app/lib/show-cast";
 import { useMemo, useState } from "react";
 
 type CastRow = {
@@ -17,9 +18,7 @@ const SONJA: CastRow = {
 };
 
 function isSonja(row: CastRow) {
-  return /sonja gründemann|sonja gruendemann/i.test(
-    String(row.name || "")
-  );
+  return isShowSonja(row.name);
 }
 
 function emptyRow(): CastRow {
@@ -73,6 +72,7 @@ export default function CastEditor({
     () =>
       JSON.stringify(
         rows
+          .filter((row, index) => index === 0 || !isSonja(row))
           .map((row) => {
             const sonja = isSonja(row);
 
@@ -119,7 +119,7 @@ export default function CastEditor({
          * Sonjas Name und Kosten sind nicht veränderbar.
          * Die Funktion/Rolle darf bei Bedarf angepasst werden.
          */
-        if (isSonja(row)) {
+        if (rowIndex === 0) {
           if (key === "name" || key === "actual_cost") {
             return row;
           }
@@ -142,12 +142,10 @@ export default function CastEditor({
 
   function removeRow(index: number) {
     setRows((current) => {
-      const row = current[index];
-
       /*
        * Sonja darf nicht gelöscht werden.
        */
-      if (isSonja(row)) {
+      if (index === 0) {
         return current;
       }
 
@@ -174,7 +172,7 @@ export default function CastEditor({
 
       <div className="space-y-2">
         {rows.map((row, index) => {
-          const sonja = isSonja(row);
+          const sonja = index === 0;
 
           return (
             <div

@@ -112,7 +112,9 @@ export default function EconomicsTab({
   const showRevenue = useMemo(() => getShowRevenue(show), [show]);
 
   const [revenueItems, setRevenueItems] = useState<MoneyItem[]>(
-    getInitialExtraRevenueItems(initialData?.revenue_items || [], showRevenue.amount)
+    show?.fee_model === "minimum_plus_share"
+      ? initialData?.revenue_items || []
+      : getInitialExtraRevenueItems(initialData?.revenue_items || [], showRevenue.amount)
   );
 
   const automaticShowCostItems = useMemo(
@@ -130,6 +132,11 @@ export default function EconomicsTab({
   function update(field: keyof EconomicsData, value: string) {
     setData((prev) => ({ ...prev, [field]: value }));
   }
+
+  const plannedMinimum = show?.fee_model === "minimum_plus_share" &&
+    show.fee_base_amount != null && String(show.fee_base_amount).trim() !== ""
+    ? toNumber(show.fee_base_amount)
+    : null;
 
   const revenue = showRevenue.amount + sumMoneyItems(revenueItems);
   const automaticShowCosts = sumMoneyItems(automaticShowCostItems);
@@ -215,6 +222,16 @@ export default function EconomicsTab({
   </div>
 </div>
 
+            {plannedMinimum !== null && (
+              <p className="mt-3 text-sm font-semibold text-[#77746c]">
+                Geplante Mindestgage: {formatEuro(plannedMinimum)}
+                {show?.fee_tax_mode === "gross" ? " brutto" : show?.fee_tax_mode === "net" ? " netto" : ""}
+                {show?.fee_artist_share != null && show.fee_organizer_share != null
+                  ? ` · Beteiligung ${show.fee_artist_share}/${show.fee_organizer_share}`
+                  : ""}
+              </p>
+            )}
+
             {(showRevenue.automatic || revenueItems.length > 0) && (
               <div className="mt-5 space-y-2">
                 <div className="grid grid-cols-[165px_1fr_110px_34px] gap-2 px-1 text-[10px] font-black uppercase tracking-[.1em] text-[#9a978f]">
@@ -281,7 +298,7 @@ export default function EconomicsTab({
               </div>
             )}
 
-            {!showRevenue.automatic && revenueItems.length === 0 && (
+            {!showRevenue.automatic && (revenueItems.length === 0 || plannedMinimum !== null) && (
               <div className="mt-5 rounded-2xl border border-dashed border-[#ddd7ca] bg-[#faf8f2] px-4 py-5 text-sm font-semibold text-[#88857d]">
                 {showRevenue.detail}
               </div>
@@ -565,7 +582,7 @@ function RemoveButton({ onClick }: { onClick: () => void }) {
 
 function getShowRevenue(show?: ShowContext) {
   const settlement = toNumber(show?.settlement_total_amount ?? undefined);
-  if (show?.settlement_confirmed && settlement >= 0) {
+  if (show?.settlement_confirmed && show.settlement_total_amount != null && String(show.settlement_total_amount).trim() !== "" && settlement >= 0) {
     return {
       amount: settlement,
       label: "Künstlerumsatz / Abrechnung",
@@ -594,17 +611,12 @@ function getShowRevenue(show?: ShowContext) {
     };
   }
 
-  if (model === "minimum_plus_share" && amount > 0) {
-    const share =
-      artistShare > 0 && organizerShare > 0
-        ? ` · Beteiligung ${artistShare}/${organizerShare}`
-        : "";
-
+  if (model === "minimum_plus_share") {
     return {
-      amount,
-      label: "Mindestgage",
-      detail: `laut Show-Akte${taxMode ? ` · ${taxMode}` : ""}${share}`,
-      automatic: true,
+      amount: 0,
+      label: "Tatsächliche Abrechnung",
+      detail: "Bestätige die tatsächliche Abrechnung in der Show-Akte, um den Betrag hier zu übernehmen.",
+      automatic: false,
     };
   }
 

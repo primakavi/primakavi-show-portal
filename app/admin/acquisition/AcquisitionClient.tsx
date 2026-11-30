@@ -1,6 +1,10 @@
 "use client";
 
+import { isCompletedStatus } from "./status";
+
+import WorkStatCard from "./WorkStatCard";
 import Link from "next/link";
+import { ChevronDown } from "lucide-react";
 import {
   Fragment,
   useMemo,
@@ -43,6 +47,7 @@ type Organizer = {
 };
 
 type Acquisition = {
+  competition?: { name: string; edition: string } | null;
   id: string;
 
   venue_id: string | null;
@@ -166,18 +171,6 @@ const PAGE_SIZE = 20;
 // ABGESCHLOSSENE STATUS
 // ============================================================
 
-function isCompletedStatus(status?: string | null) {
-  const value = String(status || "").toLowerCase();
-
-  return (
-    value.includes("abgesagt") ||
-    value.includes("gebucht") ||
-    value.includes("abgeschlossen") ||
-    value.includes("archiviert") ||
-    value.includes("archiv")
-  );
-}
-
 export default function AcquisitionClient({
   acquisition,
   rounds,
@@ -265,7 +258,7 @@ export default function AcquisitionClient({
     try {
       sessionStorage.setItem("primakavi-acquisition-list", JSON.stringify({
         selectedRound, search, statusFilter, programFilter, workFilter,
-        page, sortKey, sortDirection, scrollY: window.scrollY,
+        page, sortKey, sortDirection, view, scrollY: window.scrollY,
       }));
     } catch { /* Speicher kann im privaten Modus gesperrt sein. */ }
   };
@@ -278,6 +271,7 @@ export default function AcquisitionClient({
       const state = JSON.parse(saved);
       if (typeof state.selectedRound === "string" &&
           (state.selectedRound === "all" || state.selectedRound === "legacy" || rounds.some(r => r.id === state.selectedRound))) setSelectedRound(state.selectedRound);
+      if (state.view === "active" || state.view === "archive") setView(state.view);
       if (typeof state.search === "string") setSearch(state.search);
       if (typeof state.statusFilter === "string") setStatusFilter(state.statusFilter);
       if (typeof state.programFilter === "string") setProgramFilter(state.programFilter);
@@ -487,6 +481,9 @@ export default function AcquisitionClient({
         }
 
         const haystack = [
+          item.competition?.name,
+          item.competition?.edition,
+          item.competition ? "Wettbewerb" : null,
           venue?.name,
           venue?.city,
           venue?.state,
@@ -754,24 +751,12 @@ export default function AcquisitionClient({
     <div className="space-y-5 text-zinc-950 sm:space-y-6">
       {/* HEADER */}
 
-      <header className="flex flex-col gap-5 px-1 py-3 md:flex-row md:items-end md:justify-between">
-        <div>
-          <p className="text-xs font-black uppercase tracking-[0.18em] text-zinc-400">
-            primakavi · booking crm
-          </p>
-
-          <h1 className="mt-2 text-5xl font-black tracking-tight">
-            Akquise
-          </h1>
-
-          <p className="mt-2 text-zinc-500">
-            Locations und Veranstalter ansprechen,
-            nachfassen und Buchungen entwickeln.
-          </p>
-        </div>
+      <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-1 py-1">
+        <h1 className="text-3xl font-bold tracking-tight">Akquise</h1>
 
         <div className="flex flex-wrap items-center gap-2">
           <Link
+            onClick={saveListPosition}
             href={selectedRoundData?.active && selectedRoundData.type === "acquisition"
               ? `/admin/acquisition/new?round=${selectedRoundData.id}`
               : "/admin/acquisition/new"}
@@ -789,104 +774,163 @@ export default function AcquisitionClient({
         </div>
       </header>
 
+      {/* ARBEITSÜBERSICHT */}
+
+      {!isMailingRound && view === "active" && (
+        <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <WorkStatCard
+            icon="🔥"
+            value={workCounts.overdue}
+            label="Überfällig"
+            active={workFilter === "overdue"}
+            critical
+            onClick={() =>
+              changeWorkFilter(
+                workFilter === "overdue" ? "alle" : "overdue"
+              )
+            }
+          />
+
+          <WorkStatCard
+            icon="📅"
+            value={workCounts.today}
+            label="Heute"
+            active={workFilter === "today"}
+            onClick={() =>
+              changeWorkFilter(
+                workFilter === "today" ? "alle" : "today"
+              )
+            }
+          />
+
+          <WorkStatCard
+            icon="⏭"
+            value={workCounts.week}
+            label="Diese Woche"
+            active={workFilter === "week"}
+            onClick={() =>
+              changeWorkFilter(
+                workFilter === "week" ? "alle" : "week"
+              )
+            }
+          />
+
+          <WorkStatCard
+            icon="💤"
+            value={workCounts.no_follow_up}
+            label="Ohne Wiedervorlage"
+            active={workFilter === "no_follow_up"}
+            onClick={() =>
+              changeWorkFilter(
+                workFilter === "no_follow_up" ? "alle" : "no_follow_up"
+              )
+            }
+          />
+        </section>
+      )}
+
       {/* RUNDENSTEUERUNG */}
 
-      <section className="rounded-[1.7rem] bg-white p-4 shadow-lg shadow-black/[0.03] ring-1 ring-black/5 sm:p-5">
-        <div className="flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
-          <div className="min-w-0 flex-1">
-            <div className="mb-2 text-[10px] font-black uppercase tracking-[0.16em] text-zinc-400">
-              Akquise-Runde
-            </div>
-
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-              <select
-                value={selectedRound}
-                onChange={(event) => {
-                  setSelectedRound(event.target.value);
-                  setView(event.target.value === "legacy" ? "archive" : "active");
-                  setPage(1);
-                  setWorkFilter("alle");
-                  setStatusFilter("alle");
-                  setProgramFilter("alle");
-                }}
-                className="h-11 min-w-0 rounded-xl border border-zinc-200 bg-white px-3 text-sm font-bold text-zinc-800 outline-none transition focus:border-zinc-400 sm:min-w-[310px]"
-              >
-                <option value="all">🎯 Alle Akquise-Vorgänge</option>
-                {activeRounds.map((round) => (
-                  <option key={round.id} value={round.id}>
-                    {round.type === "mailing" ? "📨 " : "🎯 "}
-                    {round.name}
-                  </option>
-                ))}
-                <option disabled>──────────</option>
-                <option value="legacy">📦 Alte Akquise</option>
-                {archivedRounds.map((round) => (
-                  <option key={round.id} value={round.id}>
-                    📦 {round.name}
-                  </option>
-                ))}
-              </select>
-
-              {selectedRoundData && (
-                <span className={`w-fit rounded-full px-3 py-1.5 text-xs font-black ${
-                  selectedRoundData.active
-                    ? "bg-lime-100 text-zinc-800"
-                    : "bg-zinc-100 text-zinc-500"
-                }`}>
-                  {selectedRoundData.type === "mailing" ? "Mailing" : "Akquise"}
-                  {" · "}
-                  {selectedRoundData.active ? "aktiv" : "archiviert"}
-                </span>
-              )}
-            </div>
-
-            <p className="mt-3 text-sm text-zinc-500">
-              {selectedRoundData
-                ? selectedRoundData.type === "mailing"
-                  ? `${selectedMailingRecipients.length} Empfänger in „${selectedRoundData.name}“.`
-                  : `${roundScopedAcquisition.length} Vorgänge in „${selectedRoundData.name}“.`
-                : selectedRound === "legacy"
-                ? `${roundScopedAcquisition.length} ältere Vorgänge ohne Rundenzuordnung.`
-                : selectedRound === "all"
-                ? `${activeAcquisition.length} offene Vorgänge aus allen Runden.`
-                : "Keine aktive Akquise-Runde vorhanden."}
-            </p>
+      <section aria-label="Akquise-Runde" className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 rounded-2xl border border-black/5 bg-white px-3 py-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
+          <label htmlFor="acquisition-round" className="text-sm font-semibold text-zinc-600">
+            Runde
+          </label>
+          <div className="relative min-w-0 max-w-full">
+            <select
+              id="acquisition-round"
+              value={selectedRound}
+              onChange={(event) => {
+                setSelectedRound(event.target.value);
+                setView(event.target.value === "legacy" ? "archive" : "active");
+                setPage(1);
+                setWorkFilter("alle");
+                setStatusFilter("alle");
+                setProgramFilter("alle");
+              }}
+              className="h-9 min-w-0 max-w-full appearance-none rounded-lg border border-zinc-200 bg-white pl-3 pr-9 text-sm font-bold text-zinc-800 outline-none transition focus:border-zinc-400 sm:max-w-72"
+            >
+              <option value="all">🎯 Alle Akquise-Vorgänge</option>
+              {activeRounds.map((round) => (
+                <option key={round.id} value={round.id}>
+                  {round.type === "mailing" ? "📨 " : "🎯 "}
+                  {round.name}
+                </option>
+              ))}
+              <option disabled>──────────</option>
+              <option value="legacy">📦 Alte Akquise</option>
+              {archivedRounds.map((round) => (
+                <option key={round.id} value={round.id}>
+                  📦 {round.name}
+                </option>
+              ))}
+            </select>
+            <ChevronDown
+              aria-hidden="true"
+              size={16}
+              className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-zinc-500"
+            />
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {selectedRoundData?.active && selectedRoundData.type === "acquisition" && (
-              <Link
-                href={`/admin/acquisition/new?round=${selectedRoundData.id}`}
-                className="inline-flex h-11 items-center justify-center rounded-full bg-zinc-950 px-5 text-sm font-black text-white transition hover:bg-zinc-800"
+          {selectedRoundData && (
+            <span className={`w-fit rounded-full px-3 py-1.5 text-xs font-black ${
+              selectedRoundData.active
+                ? "bg-lime-100 text-zinc-800"
+                : "bg-zinc-100 text-zinc-500"
+            }`}>
+              {selectedRoundData.type === "mailing" ? "Mailing" : "Akquise"}
+              {" · "}
+              {selectedRoundData.active ? "aktiv" : "archiviert"}
+            </span>
+          )}
+
+          <p className="text-sm text-zinc-500">
+            {selectedRoundData
+              ? selectedRoundData.type === "mailing"
+                ? `${selectedMailingRecipients.length} Empfänger`
+                : `${roundScopedAcquisition.length} Vorgänge`
+              : selectedRound === "legacy"
+              ? `${roundScopedAcquisition.length} ältere Vorgänge ohne Runde`
+              : selectedRound === "all"
+              ? `${activeAcquisition.length} offene Vorgänge`
+              : "Keine aktive Akquise-Runde vorhanden."}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {selectedRoundData?.active && selectedRoundData.type === "acquisition" && (
+            <Link
+              onClick={saveListPosition}
+              href={`/admin/acquisition/new?round=${selectedRoundData.id}`}
+              className="inline-flex h-9 items-center justify-center rounded-full bg-zinc-950 px-4 text-sm font-black text-white transition hover:bg-zinc-800"
+            >
+              + Eintrag
+            </Link>
+          )}
+
+          {selectedRoundData?.active && (
+            <form action={archiveRound}>
+              <input type="hidden" name="round_id" value={selectedRoundData.id} />
+              <button
+                type="submit"
+                className="h-9 rounded-full bg-white px-4 text-xs font-black text-zinc-500 ring-1 ring-black/10 transition hover:bg-zinc-50"
               >
-                + Eintrag
-              </Link>
-            )}
+                Runde abschließen
+              </button>
+            </form>
+          )}
 
-            {selectedRoundData?.active && (
-              <form action={archiveRound}>
-                <input type="hidden" name="round_id" value={selectedRoundData.id} />
-                <button
-                  type="submit"
-                  className="h-11 rounded-full bg-white px-4 text-xs font-black text-zinc-500 ring-1 ring-black/10 transition hover:bg-zinc-50"
-                >
-                  Runde abschließen
-                </button>
-              </form>
-            )}
-
-            {selectedRoundData && !selectedRoundData.active && (
-              <form action={restoreRound}>
-                <input type="hidden" name="round_id" value={selectedRoundData.id} />
-                <button
-                  type="submit"
-                  className="h-11 rounded-full bg-white px-4 text-xs font-black text-zinc-600 ring-1 ring-black/10 transition hover:bg-zinc-50"
-                >
-                  Runde reaktivieren
-                </button>
-              </form>
-            )}
-          </div>
+          {selectedRoundData && !selectedRoundData.active && (
+            <form action={restoreRound}>
+              <input type="hidden" name="round_id" value={selectedRoundData.id} />
+              <button
+                type="submit"
+                className="h-9 rounded-full bg-white px-4 text-xs font-black text-zinc-600 ring-1 ring-black/10 transition hover:bg-zinc-50"
+              >
+                Runde reaktivieren
+              </button>
+            </form>
+          )}
         </div>
       </section>
 
@@ -979,61 +1023,6 @@ export default function AcquisitionClient({
 
       {!isMailingRound && (
         <>
-
-      {/* ARBEITSÜBERSICHT */}
-
-      {view === "active" && (
-        <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          <WorkStatCard
-            icon="🔥"
-            value={workCounts.overdue}
-            label="Überfällig"
-            active={workFilter === "overdue"}
-            critical
-            onClick={() =>
-              changeWorkFilter(
-                workFilter === "overdue" ? "alle" : "overdue"
-              )
-            }
-          />
-
-          <WorkStatCard
-            icon="📅"
-            value={workCounts.today}
-            label="Heute"
-            active={workFilter === "today"}
-            onClick={() =>
-              changeWorkFilter(
-                workFilter === "today" ? "alle" : "today"
-              )
-            }
-          />
-
-          <WorkStatCard
-            icon="⏭"
-            value={workCounts.week}
-            label="Diese Woche"
-            active={workFilter === "week"}
-            onClick={() =>
-              changeWorkFilter(
-                workFilter === "week" ? "alle" : "week"
-              )
-            }
-          />
-
-          <WorkStatCard
-            icon="💤"
-            value={workCounts.no_follow_up}
-            label="Ohne Wiedervorlage"
-            active={workFilter === "no_follow_up"}
-            onClick={() =>
-              changeWorkFilter(
-                workFilter === "no_follow_up" ? "alle" : "no_follow_up"
-              )
-            }
-          />
-        </section>
-      )}
 
       {/* FILTER */}
 
@@ -1302,6 +1291,7 @@ export default function AcquisitionClient({
                                 }
                               </p>
 
+                              {item.competition && <p className="text-xs font-semibold text-zinc-600">🏆 Wettbewerb</p>}
                               {selectedRound === "all" && (
                                 <p className="mt-0.5 truncate text-[10px] font-semibold text-zinc-500" title={rounds.find((round) => round.id === item.round_id)?.name || "Ohne Runde"}>
                                   {rounds.find((round) => round.id === item.round_id)?.name || "Ohne Runde"}
@@ -1643,6 +1633,7 @@ export default function AcquisitionClient({
               activeAcquisition.length ===
                 0 && (
                 <Link
+                  onClick={saveListPosition}
                   href="/admin/acquisition/new"
                   className="mt-5 inline-flex items-center justify-center rounded-full bg-lime-300 px-5 py-3 text-sm font-black text-zinc-950 transition hover:-translate-y-0.5"
                 >
@@ -2841,6 +2832,16 @@ function getTarget(
   const organizer =
     item.organizer?.[0] ?? null;
 
+  if (item.competition) {
+    return {
+      type: organizer ? "organizer" : venue ? "venue" : "unknown",
+      name: `${item.competition.name} · ${item.competition.edition}`,
+      city: venue?.city ?? organizer?.city ?? null,
+      region: venue?.state ?? organizer?.country ?? null,
+      subtitle: null,
+    };
+  }
+
   if (organizer) {
     return {
       type: "organizer",
@@ -2881,82 +2882,6 @@ function getTarget(
 // ============================================================
 // ARBEITS-KACHEL
 // ============================================================
-
-function WorkStatCard({
-  icon,
-  value,
-  label,
-  active,
-  onClick,
-  critical = false,
-}: {
-  icon: string;
-  value: number;
-  label: string;
-  active: boolean;
-  onClick: () => void;
-  critical?: boolean;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={[
-        "group w-full rounded-[1.4rem] px-5 py-4 text-left shadow-lg shadow-black/[0.03] ring-1 transition",
-        active
-          ? critical
-            ? "bg-red-50 ring-red-200"
-            : "bg-lime-100 ring-lime-200"
-          : critical && value > 0
-            ? "bg-white ring-red-100 hover:-translate-y-0.5 hover:bg-red-50"
-            : "bg-white ring-black/5 hover:-translate-y-0.5 hover:bg-[#faf8f2]",
-      ].join(" ")}
-    >
-      <div className="flex items-center justify-between gap-4">
-        <div className="flex min-w-0 items-center gap-4">
-          <div className="shrink-0 text-3xl">{icon}</div>
-
-          <div className="min-w-0">
-            <p
-              className={[
-                "text-2xl font-black leading-none",
-                active && critical ? "text-red-700" : "text-zinc-950",
-              ].join(" ")}
-            >
-              {value}
-            </p>
-
-            <p
-              className={[
-                "mt-1 truncate text-xs font-semibold",
-                active && critical
-                  ? "text-red-600"
-                  : active
-                    ? "text-zinc-700"
-                    : "text-zinc-400",
-              ].join(" ")}
-            >
-              {label}
-            </p>
-          </div>
-        </div>
-
-        <div
-          className={[
-            "grid h-7 w-7 shrink-0 place-items-center rounded-full text-xs font-black transition",
-            active
-              ? critical
-                ? "bg-red-500 text-white"
-                : "bg-zinc-950 text-white"
-              : "bg-[#fbf7ef] text-zinc-300 group-hover:text-zinc-600",
-          ].join(" ")}
-        >
-          {active ? "✓" : "→"}
-        </div>
-      </div>
-    </button>
-  );
-}
 
 // ============================================================
 // SORTIERBARER TABELLENKOPF

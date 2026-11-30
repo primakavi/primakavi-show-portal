@@ -17,11 +17,13 @@ export default function AccommodationEditor({ show }: { show: any }) {
           <option value="open">Offen</option>
           <option value="organizer">Vom Veranstalter gestellt</option>
           <option value="buyout">Buyout</option>
+          <option value="self_funded">Selbst organisieren – Kosten werden nicht übernommen</option>
+          <option value="private_stay">Private Übernachtung</option>
           <option value="not_required">Nicht erforderlich</option>
         </select>
       </Field>
 
-      {status === "organizer" && (
+      {(status === "organizer" || status === "self_funded" || status === "private_stay") && (
         <div className="grid gap-3 md:grid-cols-2">
           <HotelFields show={show} />
         </div>
@@ -45,16 +47,21 @@ export default function AccommodationEditor({ show }: { show: any }) {
         </>
       )}
 
-      {(status === "organizer" || status === "buyout") && (
+      {(status !== "open" && status !== "not_required") && (
         <Field label="Unterkunftsnotizen">
           <textarea name="accommodation_notes" defaultValue={show.accommodation_notes || ""} rows={3} className="min-h-[84px] rounded-xl border border-zinc-300 bg-white px-3 py-2.5 text-sm font-bold leading-6" />
         </Field>
       )}
 
+      {status === "self_funded" && (
+        <Field label="Tatsächliche Kosten €">
+          <input type="number" step="0.01" name="accommodation_actual_cost" defaultValue={show.accommodation_actual_cost ?? ""} className="h-11 rounded-xl border border-zinc-300 bg-white px-3 text-sm font-bold" />
+        </Field>
+      )}
       {status !== "buyout" && (
         <>
           <input type="hidden" name="accommodation_buyout" value={show.accommodation_buyout || ""} />
-          <input type="hidden" name="accommodation_actual_cost" value={show.accommodation_actual_cost || ""} />
+          {status !== "self_funded" && <input type="hidden" name="accommodation_actual_cost" value={show.accommodation_actual_cost ?? ""} />}
         </>
       )}
       {status === "not_required" || status === "open" ? (

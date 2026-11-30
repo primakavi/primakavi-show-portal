@@ -1,8 +1,9 @@
 "use client";
 
+import { isUnpaidShow } from "@/app/lib/show-fee";
 import { useMemo, useState } from "react";
 
-type FeeModel = "" | "fixed" | "minimum_plus_share" | "share" | "other";
+type FeeModel = "" | "fixed" | "minimum_plus_share" | "share" | "other" | "unpaid";
 type TaxMode = "" | "net" | "gross";
 
 type FeeInitial = {
@@ -22,7 +23,7 @@ export default function FeeEditor({ show }: { show: any }) {
   const [artistShare, setArtistShare] = useState(initial.artistShare);
   const [organizerShare, setOrganizerShare] = useState(initial.organizerShare);
   const [notes, setNotes] = useState(initial.notes);
-  const [combinationMode, setCombinationMode] = useState(show.fee_combination_mode || "minimum_or_share");
+  const [combinationMode, setCombinationMode] = useState(show.fee_combination_mode || "");
   const [threshold, setThreshold] = useState(String(show.fee_share_threshold ?? ""));
 
   const showAmount = model === "fixed" || model === "minimum_plus_share";
@@ -32,7 +33,7 @@ export default function FeeEditor({ show }: { show: any }) {
   return (
     <div className="space-y-2">
       <select
-        name="fee_model"
+        name="fee_model_choice"
         aria-label="Honorar-Modell"
         value={model}
         onChange={(e) => setModel(e.target.value as FeeModel)}
@@ -40,6 +41,7 @@ export default function FeeEditor({ show }: { show: any }) {
       >
         <option value="">Honorar-Modell auswählen</option>
         <option value="fixed">Festgage</option>
+        <option value="unpaid">Unentgeltlicher Auftritt (0 €)</option>
         <option value="minimum_plus_share">Mindestgage + Beteiligung</option>
         <option value="share">Umsatzbeteiligung</option>
         <option value="other">Sonstiges</option>
@@ -81,10 +83,10 @@ export default function FeeEditor({ show }: { show: any }) {
       )}
 
       {!showAmount && (
-        <input type="hidden" name="fee_base_amount" value="" />
+        <input type="hidden" name="fee_base_amount" value={model === "unpaid" ? "0" : ""} />
       )}
 
-      {!showAmount && model !== "" && (
+      {!showAmount && model !== "" && model !== "unpaid" && (
         <label className="block max-w-[160px]">
           <span className="mb-1.5 block text-xs font-black text-zinc-500">
             Preisbasis
@@ -102,13 +104,14 @@ export default function FeeEditor({ show }: { show: any }) {
         </label>
       )}
 
-      {model === "" && <input type="hidden" name="fee_tax_mode" value="" />}
+      {(model === "" || model === "unpaid") && <input type="hidden" name="fee_tax_mode" value="" />}
 
       {model === "minimum_plus_share" && (
         <div className="rounded-xl bg-[#fbf7ef] p-3 ring-1 ring-black/5">
           <label className="block">
             <span className="mb-1.5 block text-xs font-black text-zinc-500">Wie werden Fest-/Mindesthonorar und Beteiligung kombiniert?</span>
-            <select name="fee_combination_mode" value={combinationMode} onChange={(e) => setCombinationMode(e.target.value)} className="h-11 w-full rounded-xl border border-zinc-300 bg-white px-3 text-sm font-bold">
+            <select name="fee_combination_mode" required value={combinationMode} onChange={(e) => setCombinationMode(e.target.value)} className="h-11 w-full rounded-xl border border-zinc-300 bg-white px-3 text-sm font-bold">
+              <option value="">Berechnungsregel auswählen</option>
               <option value="minimum_or_share">Mindesthonorar oder Beteiligung – höherer Betrag zählt</option>
               <option value="fixed_plus_share">Festhonorar + zusätzliche Beteiligung</option>
               <option value="fixed_plus_threshold_share">Festhonorar + Beteiligung erst ab Umsatzschwelle</option>
@@ -117,7 +120,7 @@ export default function FeeEditor({ show }: { show: any }) {
           {combinationMode === "fixed_plus_threshold_share" && (
             <label className="mt-2 block">
               <span className="mb-1.5 block text-xs font-black text-zinc-500">Umsatzschwelle €</span>
-              <input name="fee_share_threshold" type="number" min="0" step="0.01" value={threshold} onChange={(e) => setThreshold(e.target.value)} className="h-11 w-full rounded-xl border border-zinc-300 bg-white px-3 text-sm font-bold" />
+              <input name="fee_share_threshold" required type="number" min="0" step="0.01" value={threshold} onChange={(e) => setThreshold(e.target.value)} className="h-11 w-full rounded-xl border border-zinc-300 bg-white px-3 text-sm font-bold" />
               <span className="mt-1 block text-[11px] font-semibold text-zinc-400">Die Beteiligung wird nur auf den Umsatz oberhalb dieser Schwelle berechnet.</span>
             </label>
           )}
@@ -206,7 +209,7 @@ export default function FeeEditor({ show }: { show: any }) {
 function inferInitial(show: any): FeeInitial {
   if (show.fee_model) {
     return {
-      model: show.fee_model as FeeModel,
+      model: isUnpaidShow(show) ? "unpaid" : show.fee_model as FeeModel,
       taxMode: (show.fee_tax_mode || "") as TaxMode,
       amount: value(show.fee_base_amount),
       artistShare: value(show.fee_artist_share),

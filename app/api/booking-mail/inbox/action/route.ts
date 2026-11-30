@@ -1,3 +1,5 @@
+import { advanceAcquisitionStatus } from "@/app/lib/advanceAcquisitionStatus";
+import { isFollowUpContactEmail } from "@/app/admin/acquisition/status";
 import { NextRequest, NextResponse } from "next/server";
 import { requireBookingMailAdmin } from "@/app/lib/requireBookingMailAdmin";
 import { supabaseAdmin } from "@/app/lib/supabaseAdmin";
@@ -83,11 +85,15 @@ export async function POST(request: NextRequest) {
       from_email: "(gelöscht)", to_emails: [], cc_emails: [] };
   }
 
-  const { error } = await supabaseAdmin.from("crm_emails").update(changes)
-    .eq("id", emailId).eq("direction", "incoming").neq("inbox_state", "deleted");
+  const { data: updatedMail, error } = await supabaseAdmin.from("crm_emails").update(changes)
+    .eq("id", emailId).eq("direction", "incoming").neq("inbox_state", "deleted")
+    .select("acquisition_id,direction,status,subject,from_email,to_emails").maybeSingle();
   if (error) {
     console.error("Mail center action failed", { action, code: error.code, message: error.message });
     return NextResponse.json({ error: "Änderung konnte nicht gespeichert werden." }, { status: 500 });
   }
-  return NextResponse.json({ ok: true, action });
+  const statusUpdated = !updatedMail?.acquisition_id || action !== "assign" ||
+    !isFollowUpContactEmail(updatedMail) ||
+    await advanceAcquisitionStatus(updatedMail.acquisition_id, "Rückmeldung");
+  return NextResponse.json({ ok: true, action, statusUpdated });
 }

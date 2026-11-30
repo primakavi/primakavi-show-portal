@@ -1,3 +1,4 @@
+import { competitionContactReturn } from "@/app/admin/acquisition/applications/competition";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
@@ -31,12 +32,17 @@ export default async function NewOrganizerPage({
 }: {
   searchParams: Promise<{
     returnTo?: string;
+    competitionQuery?: string;
+    round?: string;
     showId?: string;
     venue?: string;
   }>;
 }) {
   const params = await searchParams;
   const returnTo = params.returnTo || "";
+  const acquisitionQuery = new URLSearchParams();
+  if (params.round) acquisitionQuery.set("round", params.round);
+  const acquisitionQueryString = acquisitionQuery.toString();
   const showId = params.showId || "";
   const preselectedVenueId = params.venue || "";
   // ------------------------------------------------------------
@@ -290,6 +296,16 @@ export default async function NewOrganizerPage({
       redirect(`/admin/shows/${showId}?saved=organizer-${Date.now()}`);
     }
 
+    if (returnTo === "competition") {
+      redirect(competitionContactReturn(params.competitionQuery, { field: "organizer", id: created.id }));
+    }
+
+    if (returnTo === "acquisition") {
+      const query = new URLSearchParams(acquisitionQueryString);
+      query.set("organizer", created.id);
+      redirect(`/admin/acquisition/new?${query}`);
+    }
+
     redirect(`/admin/organizers/${created.id}`);
   }
 
@@ -303,10 +319,12 @@ export default async function NewOrganizerPage({
         <header className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
           <div>
             <Link
-              href="/admin/organizers"
+              href={returnTo === "competition" ? competitionContactReturn(params.competitionQuery) : returnTo === "acquisition"
+                ? `/admin/acquisition/new?${acquisitionQueryString}`
+                : "/admin/organizers"}
               className="text-sm font-bold text-zinc-400 transition hover:text-zinc-950"
             >
-              ← Veranstalter
+              {returnTo === "competition" ? "← Wettbewerb" : returnTo === "acquisition" ? "← Neue Akquise" : "← Veranstalter"}
             </Link>
 
             <p className="mt-5 text-xs font-black uppercase tracking-[0.18em] text-zinc-400">

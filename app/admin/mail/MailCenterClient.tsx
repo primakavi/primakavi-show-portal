@@ -1,74 +1,31 @@
 "use client";
 
-
-
-
-
-
-
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-
-
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-
-
-
-
-
-
-
-
-
-
 
 const SONJA_FORWARD_TEXT = "Moin Sonja,\n\nhier gibt's Interesse! 😊\n\nLiebe Grüße!";
 
-
-
 type Mail = {
-
-
 
   id: string; acquisition_id: string | null; show_id: string | null; venue_id: string | null;
 
-
-
   organizer_id: string | null; inbox_state: string; direction: string; status: string;
-
-
 
   from_email: string; to_emails: string[]; subject: string | null;
 
-
-
   body_text: string | null; received_at: string | null; sent_at: string | null; created_at: string;
-
-
 
 };
 
-
-
 type Option = { id: string; title: string; detail: string; archived?: boolean };
-
-
 
 type Suggestion = { acquisitionId: string; source: "Ansprechpartner" | "Veranstalterkontakt" | "Veranstalter" };
 
-
-
 type TargetType = "acquisition" | "show" | "venue" | "organizer";
 
-
-
 type Props = { initialMails: Mail[]; acquisitions: Option[]; shows: Option[]; venues: Option[]; organizers: Option[]; suggestions: Record<string, Suggestion[]> };
-
-
-
-
-
-
 
 const dateLabel = (mail: Mail) => new Intl.DateTimeFormat("de-DE", {
 
@@ -82,39 +39,19 @@ const shortDateLabel = (mail: Mail) => new Intl.DateTimeFormat("de-DE", {
 
 }).format(new Date(mail.received_at || mail.sent_at || mail.created_at));
 
-
-
-
-
-
-
 export default function MailCenterClient({ initialMails, acquisitions, shows, venues, organizers, suggestions }: Props) {
-
-
 
   const router = useRouter();
 
-
-
   const [filter, setFilter] = useState<"inbox" | "done" | "sent">("inbox");
-
-
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
-
-
   const [search, setSearch] = useState("");
-
-
 
   const [targetType, setTargetType] = useState<TargetType>("acquisition");
 
-
-
   const [targetId, setTargetId] = useState("");
-
-
 
   const [targetSearch, setTargetSearch] = useState("");
 
@@ -124,115 +61,57 @@ export default function MailCenterClient({ initialMails, acquisitions, shows, ve
 
   const [forwardText, setForwardText] = useState(SONJA_FORWARD_TEXT);
 
-
-
   const [busy, setBusy] = useState(false);
 
-
-
   const [notice, setNotice] = useState("");
-
-
+  const [assignedAcquisition, setAssignedAcquisition] = useState<{ id: string; title?: string } | null>(null);
 
   const [lastSync, setLastSync] = useState<Date | null>(null);
 
-
-
   const autoStarted = useRef(false);
-
-
 
   const running = useRef(false);
 
-
-
-
-
-
-
   const syncInbox = useCallback(async (automatic = false) => {
-
-
 
     if (running.current) return;
 
-
-
     running.current = true; setBusy(true);
 
-
-
+    setAssignedAcquisition(null);
     setNotice(automatic ? "Posteingang wird synchronisiert …" : "Aktualisiere Posteingang …");
-
-
 
     try {
 
-
-
       const res = await fetch("/api/booking-mail/inbox/import", { method: "POST", cache: "no-store" });
-
-
 
       const json = await res.json();
 
-
-
       if (!res.ok) throw new Error(json.error || "Synchronisierung fehlgeschlagen");
-
-
 
       setLastSync(new Date());
 
-
-
       setNotice(`${json.imported} neue Nachrichten, ${json.skipped} bereits vorhanden, ${json.failed} Fehler.${json.truncated ? " Achtung: Suchergebnis begrenzt." : ""}`);
-
-
 
       router.refresh();
 
-
-
     } catch (error) { setNotice(error instanceof Error ? error.message : "Synchronisierung fehlgeschlagen"); }
-
-
 
     finally { running.current = false; setBusy(false); }
 
-
-
   }, [router]);
-
-
 
   useEffect(() => { if (autoStarted.current) return; autoStarted.current = true; void syncInbox(true); }, [syncInbox]);
 
-
-
-
-
-
-
   const visible = useMemo(() => initialMails.filter(m => {
-
-
 
     const matches = filter === "sent" ? m.direction === "outgoing" :
 
-
-
       filter === "done" ? m.direction === "incoming" && m.inbox_state === "done" :
-
-
 
       m.direction === "incoming" && m.inbox_state === "open" && !m.acquisition_id && !m.show_id && !m.venue_id && !m.organizer_id;
 
-
-
     return matches && `${m.subject ?? ""} ${m.from_email} ${m.body_text ?? ""}`.toLowerCase().includes(search.trim().toLowerCase());
-
-
 
   }).sort((a, b) =>
 
@@ -242,31 +121,17 @@ export default function MailCenterClient({ initialMails, acquisitions, shows, ve
 
   ), [initialMails, filter, search]);
 
-
-
   const selected = visible.find(m => m.id === selectedId) ?? visible[0];
-
-
 
   const options = targetType === "acquisition" ? acquisitions : targetType === "show" ? shows : targetType === "venue" ? venues : organizers;
 
-
-
   const suggestedIds = new Set((selected ? suggestions[selected.id] ?? [] : []).map(s => s.acquisitionId));
-
-
 
   const matchingOptions = useMemo(() => options.filter(o => `${o.title} ${o.detail}`.toLowerCase().includes(targetSearch.trim().toLowerCase()))
 
-
-
     .sort((a, b) => Number(suggestedIds.has(b.id)) - Number(suggestedIds.has(a.id)) || Number(Boolean(a.archived)) - Number(Boolean(b.archived)))
 
-
-
     .slice(0, 60), [options, targetSearch, selected?.id, targetType, suggestions]);
-
-
 
   const selectedTarget = options.find(o => o.id === targetId);
 
@@ -284,92 +149,51 @@ export default function MailCenterClient({ initialMails, acquisitions, shows, ve
 
   ) : null;
 
-
-
-
-
-
-
   function resetTarget() { setTargetId(""); setTargetSearch(""); setTargetType("acquisition"); setEditingAssignment(false); setForwardOpen(false); setForwardText(SONJA_FORWARD_TEXT); }
-
-
 
   async function action(actionName: "assign" | "done" | "delete") {
 
-
-
     if (!selected || busy) return;
-
-
 
     if (actionName === "assign" && !targetId) return;
 
-
-
     if (actionName === "delete" && !window.confirm("Diese E-Mail im CRM löschen? Der Mailinhalt wird entfernt. Bei STRATO bleibt die Nachricht erhalten.")) return;
 
-
-
+    setAssignedAcquisition(null);
     setBusy(true); setNotice("");
-
-
 
     try {
 
-
-
       const res = await fetch("/api/booking-mail/inbox/action", {
-
-
 
         method: "POST", headers: { "Content-Type": "application/json" },
 
-
-
         body: JSON.stringify({ emailId: selected.id, action: actionName, ...(actionName === "assign" ? { targetType, targetId } : {}) }),
-
-
 
       });
 
-
-
       const json = await res.json();
-
-
 
       if (!res.ok) throw new Error(json.error || "Aktion fehlgeschlagen");
 
-
-
       setNotice(actionName === "assign" ? "Nachricht zugeordnet." : actionName === "done" ? "Nachricht erledigt." : "Nachricht aus dem CRM gelöscht.");
 
-
-
+      if (actionName === "assign" && targetType === "acquisition") {
+        setAssignedAcquisition({ id: targetId, title: selectedTarget?.title });
+      }
       setSelectedId(null); resetTarget(); router.refresh();
-
-
 
     } catch (error) { setNotice(error instanceof Error ? error.message : "Aktion fehlgeschlagen"); }
 
-
-
     finally { setBusy(false); }
 
-
-
   }
-
-
-
-
-
-
 
   async function forwardToSonja() {
 
     if (!selected || busy || !forwardText.trim()) return;
 
+    setAssignedAcquisition(null);
     setBusy(true); setNotice("");
 
     try {
@@ -396,8 +220,6 @@ export default function MailCenterClient({ initialMails, acquisitions, shows, ve
 
   }
 
-
-
   const tabs = [
 
     { key: "inbox" as const, label: "Posteingang", icon: "📥", count: initialMails.filter(m => m.direction === "incoming" && m.inbox_state === "open" && !m.acquisition_id && !m.show_id && !m.venue_id && !m.organizer_id).length },
@@ -411,28 +233,28 @@ export default function MailCenterClient({ initialMails, acquisitions, shows, ve
   const activeTab = tabs.find(t => t.key === filter)!;
 
   return (
-
-    <main className="mx-auto max-w-[1750px] px-5 py-8 text-zinc-950 md:px-8 lg:px-10">
-
-      <header className="mb-7 flex flex-wrap items-end justify-between gap-5">
-
-        <div>
-
-          <p className="mb-2 text-[11px] font-black uppercase tracking-[0.18em] text-zinc-400">PRIMAKAVI · BOOKING CRM</p>
-
-          <h1 className="text-4xl font-black tracking-tight md:text-[42px]">Mail-Zentrale</h1>
-
-          <p className="mt-1 text-sm font-medium text-zinc-500">booking@primakavi.de</p>
-
-          <p className="mt-2 text-xs font-medium text-zinc-400">{lastSync ? `Zuletzt synchronisiert: ${lastSync.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })} Uhr` : busy ? "Synchronisierung läuft …" : "Noch kein Abgleich in dieser Ansicht"}</p>
-
+    <div className="min-w-0 text-zinc-950">
+      <header className="mb-5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-1 py-1">
+        <h1 className="text-3xl font-bold tracking-tight">Mail-Zentrale</h1>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <p className="text-xs font-medium text-zinc-600">{busy ? "Synchronisierung läuft …" : lastSync ? `Zuletzt synchronisiert: ${lastSync.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })} Uhr` : "Noch kein Abgleich in dieser Ansicht"}</p>
+          <button type="button" disabled={busy} onClick={() => void syncInbox()} className="rounded-full bg-lime-300 px-6 py-3 text-sm font-black text-zinc-950 shadow-sm transition hover:bg-lime-400 disabled:opacity-50">{busy ? "↻ Synchronisiere …" : "↻ Aktualisieren"}</button>
         </div>
-
-        <button type="button" disabled={busy} onClick={() => void syncInbox()} className="rounded-full bg-lime-300 px-6 py-3 text-sm font-black text-zinc-950 shadow-sm transition hover:bg-lime-400 disabled:opacity-50">{busy ? "↻ Synchronisiere …" : "↻ Aktualisieren"}</button>
-
       </header>
 
-      {notice && <div role="status" className="mb-5 rounded-2xl border border-black/5 bg-white px-5 py-3 text-sm font-semibold text-zinc-600">{notice}</div>}
+      {notice && (
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-black/5 bg-white px-5 py-3 text-sm font-semibold text-zinc-600">
+          <p role="status">{notice}</p>
+          {assignedAcquisition && (
+            <Link
+              href={`/admin/acquisition/${assignedAcquisition.id}`}
+              className="rounded-full bg-lime-300 px-4 py-2 font-bold text-zinc-950 transition hover:bg-lime-400"
+            >
+              {assignedAcquisition.title ? `${assignedAcquisition.title} öffnen` : "Akquise öffnen"} →
+            </Link>
+          )}
+        </div>
+      )}
 
       <div className="mb-5 flex flex-wrap gap-2">
 
@@ -546,7 +368,7 @@ export default function MailCenterClient({ initialMails, acquisitions, shows, ve
 
       </div>
 
-    </main>
+    </div>
 
   );
 

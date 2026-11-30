@@ -23,7 +23,7 @@ export default function PaymentEditor({ initialPayments, invoiceAmount, settleme
       <input value={row.note || ""} onChange={(e)=>update(index,{note:e.target.value})} placeholder="Notiz optional" className="h-10 rounded-xl border border-zinc-300 px-3 text-sm font-bold" />
       <button type="button" onClick={()=>setRows((prev)=>prev.filter((_,i)=>i!==index))} aria-label="Zahlung löschen" className="h-10 rounded-xl px-3 text-xs font-black text-rose-600 ring-1 ring-rose-100 hover:bg-rose-50">×</button>
     </div>)}
-    <button type="button" onClick={()=>setRows((prev)=>[...prev,{payment_date:todayIso(),amount:"",payment_method:"bank",note:""}])} className="rounded-full bg-white px-3 py-2 text-xs font-black ring-1 ring-black/10">+ Zahlung hinzufügen</button>
+    <button type="button" data-add-payment onClick={()=>setRows((prev)=>[...prev,{payment_date:todayIso(),amount:"",payment_method:"bank",note:""}])} className="rounded-full bg-white px-3 py-2 text-xs font-black ring-1 ring-black/10">+ Zahlung hinzufügen</button>
     <div className="text-[11px] font-semibold text-zinc-400">Eine vollständig leere Zahlungszeile wird beim Speichern ignoriert. Barzahlung verändert den Umsatz nicht – sie markiert nur den Zahlungseingang.</div>
   </div>;
 }

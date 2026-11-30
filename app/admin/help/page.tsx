@@ -143,7 +143,7 @@ export default function HelpPage() {
           useFor="Markus sieht nur seine relevanten Shows mit Ort, Zeiten, Piano- und Technikinfos."
           steps={[
             "Markus-Ansicht öffnen, um zu prüfen, was Markus sieht.",
-            "Markus-Karte öffnen, um seine relevanten Shows auf der Karte zu sehen.",
+            "Show öffnen und bei der Anschrift „Navigation öffnen“ wählen.",
             "In der Show-Akte steuerst du über „Markus dabei?“, ob eine Show dort erscheint.",
             "Notizen für Markus in der Akte pflegen.",
           ]}

@@ -54,6 +54,8 @@ async function savePortal(request: Request, paramsPromise: Promise<{ token: stri
   if (showError || !show) return NextResponse.json({ error: showError?.message || "Show nicht gefunden." }, { status: 404 });
 
   const normalizedData = normalizePortalData(body);
+  const writtenContractNotRequired = show.contract_status === "nicht_erforderlich";
+  if (writtenContractNotRequired) normalizedData.contract_status = show.contract_status;
 
   // Autosave darf die Vergleichsbasis für die spätere Übermittlung nicht zerstören.
   // Deshalb vergleichen wir beim expliziten Übermitteln mit dem letzten übermittelten Snapshot,
@@ -83,6 +85,7 @@ async function savePortal(request: Request, paramsPromise: Promise<{ token: stri
     .map(([section]) => section);
 
   const updatePayload: Record<string, unknown> = { ...normalizedData };
+  if (writtenContractNotRequired) delete updatePayload.contract_status;
   if (submit) updatePayload.last_portal_update = new Date().toISOString();
 
   const { data: updatedShow, error: updateError } = await supabaseAdmin.schema("booking").from("shows").update(updatePayload).eq("id", show.id).select("*").single();

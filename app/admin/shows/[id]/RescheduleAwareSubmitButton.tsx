@@ -1,9 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
 
 type Props = {
   formId: string;
+  saveAction: (formData: FormData) => Promise<{ error: string } | { redirectTo: string }>;
   originalDate: string;
   idleLabel?: string;
   savingLabel?: string;
@@ -12,20 +14,32 @@ type Props = {
 
 export default function RescheduleAwareSubmitButton({
   formId,
+  saveAction,
   originalDate,
   idleLabel = "Speichern →",
   savingLabel = "Wird gespeichert …",
   className = "",
 }: Props) {
+  const router = useRouter();
   const [open, setOpen] = useState(false);
   const [pendingForm, setPendingForm] = useState<HTMLFormElement | null>(null);
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [saved, setSaved] = useState(false);
+  const inFlight = useRef(false);
+  const submitButton = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     const form = document.getElementById(formId) as HTMLFormElement | null;
     if (!form) return;
 
     const handleSubmit = (event: SubmitEvent) => {
+      if (event.defaultPrevented || (event.submitter && event.submitter !== submitButton.current)) return;
+      event.preventDefault();
+      if (inFlight.current) return;
+
+      setSaved(false);
+      setError("");
       const modeInput = form.elements.namedItem("date_change_kind") as HTMLInputElement | null;
       const dateInput = form.elements.namedItem("show_date") as HTMLInputElement | null;
       const newDate = dateInput?.value || "";
@@ -33,18 +47,37 @@ export default function RescheduleAwareSubmitButton({
       // Kein Datumswechsel oder die Entscheidung wurde bereits getroffen:
       // ganz normal speichern.
       if (!newDate || !originalDate || newDate === originalDate || modeInput?.value) {
+        inFlight.current = true;
         setSaving(true);
+        const formData = new FormData(form);
+        if (modeInput) modeInput.value = "";
+        void saveAction(formData)
+          .then((result) => {
+            if ("error" in result) {
+              setError(result.error);
+              return;
+            }
+            setSaved(true);
+            router.replace(result.redirectTo, { scroll: false });
+          })
+          .catch((error: unknown) => {
+            console.error("Show-Akte speichern:", error);
+            setError("Die Speicherung konnte nicht bestätigt werden. Deine Eingaben sind weiterhin im Formular sichtbar.");
+          })
+          .finally(() => {
+            inFlight.current = false;
+            setSaving(false);
+          });
         return;
       }
 
-      event.preventDefault();
       setPendingForm(form);
       setOpen(true);
     };
 
     form.addEventListener("submit", handleSubmit);
     return () => form.removeEventListener("submit", handleSubmit);
-  }, [formId, originalDate]);
+  }, [formId, originalDate, router, saveAction]);
 
   function continueSubmit(kind: "reschedule" | "correction") {
     if (!pendingForm) return;
@@ -59,15 +92,17 @@ export default function RescheduleAwareSubmitButton({
 
     input.value = kind;
     setOpen(false);
-    setSaving(true);
-    pendingForm.requestSubmit();
+    pendingForm.requestSubmit(submitButton.current ?? undefined);
   }
 
   return (
     <>
-      <button type="submit" className={className} disabled={saving}>
+      <button ref={submitButton} type="submit" className={className} disabled={saving}>
         {saving ? savingLabel : idleLabel}
       </button>
+
+      {error && <p role="alert" className="max-w-sm text-sm font-semibold text-red-300">{error}</p>}
+      {saved && <p role="status" className="text-sm font-semibold text-lime-300">✓ Gespeichert</p>}
 
       {open && (
         <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/40 p-4">

@@ -158,7 +158,9 @@ export default function ProgramEditor({
         title="Programme anzeigen"
         className="absolute right-3 top-1/2 -translate-y-1/2 rounded-full px-1 text-xs font-black text-zinc-400 transition hover:bg-zinc-100 hover:text-zinc-700"
       >
-        ▾
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none">
+          <path d="m4 6 4 4 4-4" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
       </button>
 
       {open && (

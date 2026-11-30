@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { isFollowUpContactEmail } from "../status";
 
 import BookingMailComposer from "./BookingMailComposer";
 
@@ -174,7 +175,7 @@ const STATUS_OPTIONS = [
 
   "Neu", "Vorqualifiziert", "Insta", "Kontaktiert", "Follow-up 1",
 
-  "Follow-up 2", "Rückmeldung", "Interesse", "Verhandlung", "Gebucht 🎉", "Abgesagt",
+  "Follow-up 2", "Follow-up 3+", "Rückmeldung", "Interesse", "Verhandlung", "Gebucht 🎉", "Abgesagt",
 
 ];
 
@@ -502,7 +503,7 @@ export default function AcquisitionDetailClient({
 
       .map(a => ({ date: a.activity_date, timestamp: a.created_at || `${a.activity_date}T00:00:00` })),
 
-    ...timelineEmails.filter(m => m.status === "sent" || m.direction === "incoming")
+    ...timelineEmails.filter(isFollowUpContactEmail)
 
       .map(m => ({ date: (m.sent_at || m.received_at || m.created_at || "").slice(0,10), timestamp: m.sent_at || m.received_at || m.created_at || "" })),
 
@@ -572,14 +573,8 @@ export default function AcquisitionDetailClient({
 
       <div className="mx-auto max-w-[1500px]">
 
-        <p className="text-xs font-black uppercase tracking-[0.28em] text-zinc-500">
-
-          primakavi · booking crm
-
-        </p>
-
-        <div className="mt-5">
-
+        <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-1 py-1">
+          <h1 className="text-3xl font-bold tracking-tight">Akquise-Details</h1>
           <Link
 
             href="/admin/acquisition"
@@ -604,25 +599,25 @@ export default function AcquisitionDetailClient({
 
           >
 
-            ← Zur Akquise
+            ← Zurück
 
           </Link>
 
-        </div>
+        </header>
 
         <header className="mt-4 overflow-hidden rounded-[28px] border border-black/[0.07] bg-white shadow-sm">
 
           <div className="grid gap-0 xl:grid-cols-[minmax(0,1fr)_360px]">
 
-            <div className="p-6 md:p-8">
+            <div className="p-5 md:p-6">
 
               <div className="flex flex-wrap items-center gap-2 text-xs font-black uppercase tracking-[0.18em] text-zinc-400">
 
-                <span>Opportunity</span><span>·</span><span>{acquisition.program || "Programm offen"}</span>
+                <span>{acquisition.program || "Programm offen"}</span>
 
               </div>
 
-              <h1 className="mt-3 text-4xl font-black tracking-tight text-zinc-950 md:text-5xl">{title}</h1>
+              <h2 className="mt-2 text-3xl font-bold tracking-tight text-zinc-950">{title}</h2>
 
               <div className="mt-4 flex flex-wrap gap-2">
 
@@ -670,7 +665,7 @@ export default function AcquisitionDetailClient({
 
             <p className="text-xs font-black uppercase tracking-[0.18em] text-zinc-400">Pipeline</p>
 
-            <p className="text-xs font-bold text-zinc-500">Stand: {pipelineStatus === "Follow-up 1" || pipelineStatus === "Follow-up 2" ? "Kontaktiert" : pipelineStatus}</p>
+            <p className="text-xs font-bold text-zinc-500">Stand: {pipelineStatus}</p>
 
           </div>
 
@@ -890,6 +885,7 @@ export default function AcquisitionDetailClient({
 
 {mail.direction === "outgoing" && mail.status === "sent" && (mail.to_emails || []).some(address => address.toLowerCase() === "kontakt@sonja-gruendemann.de") && /^WG:\s/i.test(mail.subject || "") && <span className="shrink-0 rounded-md bg-lime-50 px-2 py-1 text-[11px] font-bold text-zinc-700">↗ An Sonja übergeben</span>}
 
+                          {mail.follow_up_number && <span className="shrink-0 rounded-md bg-orange-50 px-2 py-1 text-xs font-bold text-orange-700">Follow-up {mail.follow_up_number}</span>}
                           <span className="hidden shrink-0 text-xs font-semibold text-zinc-500 sm:inline">{mail.direction === "incoming" ? "↓ Empfangen" : mail.status === "sent" ? "↑ Versendet" : mail.status === "sending" ? "Versand prüfen" : mail.status}</span>
 
                           <span className="shrink-0 text-zinc-500">{expanded ? "⌃" : "⌄"}</span>

@@ -225,9 +225,16 @@ export default function SettlementEditor({
     }
   }
 
+  const minimumWithShare = model === "minimum_plus_share";
+  const minimumTermsComplete =
+    Boolean(show.fee_combination_mode) &&
+    show.fee_base_amount != null &&
+    show.fee_artist_share != null &&
+    (combo !== "fixed_plus_threshold_share" || show.fee_share_threshold != null);
   const calculationPossible =
-    model === "fixed" ||
-    (ticketData.soldTickets > 0 &&
+    (model === "fixed" && show.fee_base_amount != null) ||
+    ((model === "share" || (minimumWithShare && minimumTermsComplete)) &&
+      ticketData.soldTickets > 0 &&
       ticketRevenue > 0);
 
   /*
@@ -241,13 +248,16 @@ export default function SettlementEditor({
       : "calculated";
 
   const [choice, setChoice] =
-    useState<SettlementChoice>(initialChoice);
+    useState<SettlementChoice>(!model || model === "other" ? "manual" : initialChoice);
 
   const [manualTotal, setManualTotal] = useState(
-    show.settlement_method === "manual"
+    show.settlement_confirmed
       ? String(show.settlement_total_amount ?? "")
       : ""
   );
+
+  const [confirmActual, setConfirmActual] = useState(false);
+  const actualAmountReady = choice === "calculated" ? calculationPossible : manualTotal.trim() !== "";
 
   const actualTotal =
     choice === "calculated" && calculationPossible
@@ -255,56 +265,6 @@ export default function SettlementEditor({
       : choice === "manual"
         ? numberValue(manualTotal)
         : 0;
-
-  if (!model || model === "other") {
-    return (
-      <div className="rounded-xl bg-[#fbf7ef] p-4 text-sm font-semibold text-zinc-600">
-        Für dieses Honorar-Modell ist keine automatische
-        Abrechnung möglich.
-      </div>
-    );
-  }
-
-  if (model === "fixed") {
-    return (
-      <div className="rounded-2xl bg-[#fbf7ef] p-4 ring-1 ring-black/5">
-        <input
-          type="hidden"
-          name="settlement_total_amount"
-          value={base.toFixed(2)}
-        />
-        <input
-          type="hidden"
-          name="settlement_method"
-          value="tickets"
-        />
-        <input
-          type="hidden"
-          name="settlement_share_amount"
-          value=""
-        />
-        <input
-          type="hidden"
-          name="settlement_confirmed"
-          value="1"
-        />
-
-        <Header show={show} />
-
-        <div className="mt-4 rounded-xl bg-white p-4 ring-1 ring-black/5">
-          <div className="text-xs font-semibold text-zinc-500">
-            Vereinbartes Festhonorar
-          </div>
-
-          <div className="mt-1 text-xl font-black">
-            {euro(base)}
-          </div>
-        </div>
-
-        <TotalBox total={base} />
-      </div>
-    );
-  }
 
   return (
     <div className="rounded-2xl bg-[#fbf7ef] p-4 ring-1 ring-black/5">
@@ -490,9 +450,11 @@ export default function SettlementEditor({
         <div className="mt-2 grid gap-2 sm:grid-cols-2">
           <button
             type="button"
-            onClick={() =>
-              setChoice("calculated")
-            }
+            disabled={!calculationPossible}
+            onClick={() => {
+              setChoice("calculated");
+              setConfirmActual(false);
+            }}
             className={`rounded-xl p-3 text-left ring-1 transition ${
               choice === "calculated"
                 ? "bg-white ring-[#c9d65c]"
@@ -514,9 +476,10 @@ export default function SettlementEditor({
 
           <button
             type="button"
-            onClick={() =>
-              setChoice("manual")
-            }
+            onClick={() => {
+              setChoice("manual");
+              setConfirmActual(false);
+            }}
             className={`rounded-xl p-3 text-left ring-1 transition ${
               choice === "manual"
                 ? "bg-white ring-[#c9d65c]"
@@ -547,9 +510,10 @@ export default function SettlementEditor({
               min="0"
               step="0.01"
               value={manualTotal}
-              onChange={(e) =>
-                setManualTotal(e.target.value)
-              }
+              onChange={(e) => {
+                setManualTotal(e.target.value);
+                setConfirmActual(false);
+              }}
               className="h-11 w-full rounded-xl border border-zinc-300 bg-white px-3 text-sm font-bold"
             />
 
@@ -571,7 +535,26 @@ export default function SettlementEditor({
         </div>
       )}
 
-      <TotalBox total={actualTotal} />
+      {(
+        <div className="mt-4 space-y-2 text-sm text-zinc-700">
+          {show.settlement_confirmed && show.settlement_total_amount != null && (
+            <p>Gespeicherte Abrechnung: <strong>{euro(numberValue(show.settlement_total_amount))}</strong></p>
+          )}
+          <label className="flex items-center gap-2 font-semibold">
+            <input
+              type="checkbox"
+              name="confirm_actual_settlement"
+              value="1"
+              checked={confirmActual && actualAmountReady}
+              disabled={!actualAmountReady}
+              onChange={(event) => setConfirmActual(event.target.checked)}
+            />
+            {actualAmountReady
+              ? `${euro(actualTotal)} beim Speichern als tatsächliche Abrechnung übernehmen`
+              : "Für die Übernahme einen tatsächlichen Betrag eingeben."}
+          </label>
+        </div>
+       )}
     </div>
   );
 }
@@ -653,27 +636,6 @@ function InfoRow({
       >
         {value}
       </span>
-    </div>
-  );
-}
-
-function TotalBox({ total }: { total: number }) {
-  return (
-    <div className="mt-4 flex items-end justify-between gap-4 rounded-xl bg-zinc-950 p-4 text-white">
-      <div>
-        <div className="text-[10px] font-black uppercase tracking-[.12em] text-white/50">
-          Tatsächlicher Künstlerumsatz
-        </div>
-
-        <div className="mt-1 text-xs font-semibold text-white/60">
-          Wird beim Speichern in die
-          Wirtschaftlichkeit übernommen.
-        </div>
-      </div>
-
-      <div className="text-2xl font-black">
-        {euro(total)}
-      </div>
     </div>
   );
 }

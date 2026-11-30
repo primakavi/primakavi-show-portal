@@ -1,13 +1,9 @@
-import { createClient } from "@supabase/supabase-js";
+import { getMarkusShows } from "@/app/lib/markus-shows";
+import { supabaseAdmin } from "@/app/lib/supabaseAdmin";
 import MarkusTourkarteClient from "./MarkusTourkarteClient";
 
 export default async function MarkusTourkartePage() {
-  const supabase = createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!
-  );
-
-  const { data: shows, error } = await supabase
+  const shows = await getMarkusShows((ids) => supabaseAdmin
     .schema("booking")
     .from("shows")
     .select(`
@@ -39,15 +35,10 @@ export default async function MarkusTourkartePage() {
       parking_details,
       loading_zone_available,
       latitude,
-      longitude,
-      markus_included
+      longitude
     `)
-    .eq("markus_included", true)
-    .order("show_date", { ascending: true });
+    .in("id", ids));
 
-  if (error) {
-    throw new Error(error.message);
-  }
-
-  return <MarkusTourkarteClient shows={shows || []} />;
+  shows.sort((a, b) => (a.show_date ?? "").localeCompare(b.show_date ?? ""));
+  return <MarkusTourkarteClient shows={shows} />;
 }

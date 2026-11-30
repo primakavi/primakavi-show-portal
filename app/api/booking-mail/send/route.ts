@@ -1,3 +1,5 @@
+import { advanceAcquisitionStatus } from "@/app/lib/advanceAcquisitionStatus";
+import { isFollowUpContactEmail } from "@/app/admin/acquisition/status";
 import { NextRequest, NextResponse } from "next/server";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -7,7 +9,7 @@ import { sendStratoMail, type BookingAttachment } from "@/app/lib/stratoMail";
 import { supabaseAdmin } from "@/app/lib/supabaseAdmin";
 import { buildPrimakaviMailHtml, PRIMAKAVI_LOGO_CID, PRIMAKAVI_SIGNATURE_TEXT } from "@/app/lib/primakaviMailSignature";
 export const runtime = "nodejs";
-type RequestBody = { acquisitionId?: unknown; to?: unknown; cc?: unknown; subject?: unknown; text?: unknown; quote?: unknown; inReplyTo?: unknown; references?: unknown; nextStep?: unknown; followUpDate?: unknown; attachmentIds?: unknown };
+type RequestBody = { acquisitionId?: unknown; to?: unknown; cc?: unknown; subject?: unknown; text?: unknown; quote?: unknown; inReplyTo?: unknown; references?: unknown; nextStep?: unknown; followUpDate?: unknown; attachmentIds?: unknown; sendAsFollowUp?: unknown };
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const EMAIL_RE = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
 const MAX_TOTAL_ATTACHMENTS = 20 * 1024 * 1024;
@@ -114,6 +116,20 @@ export async function POST(request: NextRequest) {
         imap_folder: result.savedToSent ? result.sentFolder : null, updated_at: now,
       }).eq("id", id);
       if (updateError) { console.error("Mail sent but CRM update failed:", { id, updateError }); warnings.push("E-Mail versendet, aber CRM-Speicherung muss geprüft werden. Nicht erneut senden."); }
+      if (!updateError && isFollowUpContactEmail({ direction: "outgoing", status: "sent", to_emails: to })) {
+        if (body.sendAsFollowUp === true) {
+          const { error: followUpError } = await supabaseAdmin.rpc("record_acquisition_email_follow_up", {
+            p_acquisition_id: acquisitionId,
+            p_email_id: id,
+          });
+          if (followUpError) {
+            console.error("Follow-up konnte nicht erfasst werden:", followUpError.message);
+            warnings.push("E-Mail versendet, aber das Follow-up konnte nicht erfasst werden.");
+          }
+        } else if (!(await advanceAcquisitionStatus(acquisitionId, "Kontaktiert"))) {
+          warnings.push("Der Akquise-Status konnte nicht aktualisiert werden.");
+        }
+      }
       const { error: wvlSaveError } = await supabaseAdmin.from("crm_emails")
         .update({ follow_up_at: followUpDate, follow_up_status_override: null }).eq("id", id);
       if (wvlSaveError) warnings.push("Kontakt-WVL konnte nicht an der E-Mail gespeichert werden.");

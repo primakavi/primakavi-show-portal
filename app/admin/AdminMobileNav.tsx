@@ -4,6 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
+import { Clock, Trophy } from "lucide-react";
 
 export default function AdminMobileNav({
   user,
@@ -24,10 +25,11 @@ export default function AdminMobileNav({
       ]
     : [
         { href: "/admin", label: "Dashboard", icon: "✨" },
+        { href: "/admin/acquisition/follow-ups", label: "Wiedervorlagen", icon: <Clock size={17} aria-hidden="true" /> },
+        { href: "/admin/acquisition/applications", label: "Wettbewerbe", icon: <Trophy size={17} aria-hidden="true" /> },
         { href: "/admin/shows", label: "Alle Shows", icon: "📋" },
         { href: "/admin/tourkarte", label: "Tourkarte", icon: "🗺️" },
         { href: "/admin/markus", label: "Markus-Ansicht", icon: "🎹" },
-        { href: "/admin/markus/tourkarte", label: "Markus-Karte", icon: "🗺️" },
         { href: "/admin/help", label: "Hilfe", icon: "?" },
       ];
 

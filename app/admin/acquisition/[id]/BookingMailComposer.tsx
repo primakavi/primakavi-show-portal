@@ -17,6 +17,7 @@ export default function BookingMailComposer({ acquisitionId, initialTo = "", rep
   const [cc, setCc] = useState(replyTo?.cc_emails?.join(", ") || "");
   const [subject, setSubject] = useState(replyTo ? replySubject(replyTo.subject || "(Ohne Betreff)") : "");
   const [message, setMessage] = useState("");
+  const [sendAsFollowUp, setSendAsFollowUp] = useState(false);
   const [nextStep, setNextStep] = useState("");
   const [followUpDate, setFollowUpDate] = useState("");
   const [quotePrevious, setQuotePrevious] = useState(!!replyTo);
@@ -100,7 +101,7 @@ export default function BookingMailComposer({ acquisitionId, initialTo = "", rep
       const response = await fetch("/api/booking-mail/send", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ acquisitionId, to: splitEmails(to), cc: splitEmails(cc), subject, text: fullText, quote: quote || undefined,
-          nextStep: nextStep.trim() || undefined, followUpDate: followUpDate || undefined, attachmentIds: selectedIds,
+          sendAsFollowUp, nextStep: nextStep.trim() || undefined, followUpDate: followUpDate || undefined, attachmentIds: selectedIds,
           inReplyTo: replyTo?.message_id || undefined,
           references: replyTo?.message_id ? [...(replyTo.email_references || []), replyTo.message_id].slice(-30) : [] }),
       });
@@ -158,6 +159,10 @@ export default function BookingMailComposer({ acquisitionId, initialTo = "", rep
           <label className="block text-sm font-bold">Wiedervorlage am<input type="date" className={input} value={followUpDate} onChange={e => setFollowUpDate(e.target.value)} disabled={locked} /></label>
           <p className="text-xs text-zinc-500">Bei gesetztem Datum wird eine Aufgabe erstellt. Ohne Datum bleibt eine bestehende Wiedervorlage unverändert.</p>
         </div>
+        <label className="flex items-center gap-2 text-sm font-bold">
+          <input type="checkbox" checked={sendAsFollowUp} onChange={event => setSendAsFollowUp(event.target.checked)} disabled={locked} />
+          Als Follow-up senden
+        </label>
         {replyTo && <label className="flex items-center gap-2 text-sm font-bold"><input type="checkbox" checked={quotePrevious} onChange={e => setQuotePrevious(e.target.checked)} disabled={locked} /> Vorherige Nachricht zitieren</label>}
         {replyTo && quotePrevious && <details className="rounded-xl border border-black/10 bg-white p-3 text-xs"><summary className="cursor-pointer font-bold">Zitat-Vorschau</summary><pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap">{quote}</pre></details>}
         <p className="text-xs text-zinc-500">Absender: booking@primakavi.de · Versand wird automatisch der Akquise zugeordnet.</p>

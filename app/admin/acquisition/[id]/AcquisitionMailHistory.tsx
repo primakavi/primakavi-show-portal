@@ -11,6 +11,7 @@ export type Mail = {
   cc_emails: string[];
   subject: string | null;
   body_text: string | null;
+  follow_up_number?: number | null;
   sent_at: string | null;
   received_at: string | null;
   created_at: string;

@@ -1,3 +1,10 @@
+import ShowStepLink from "./ShowStepLink";
+import styles from "./show-record.module.css";
+import { additionalShowRevenue } from "@/app/lib/show-revenue";
+import { berlinToday, showBilling } from "@/app/lib/show-closure";
+import { isUnpaidShow } from "@/app/lib/show-fee";
+import { isMarkusSchell, isShowSonja } from "@/app/lib/show-cast";
+import { createClient } from "@/app/lib/supabase/server";
 import Link from "next/link";
 import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
@@ -27,7 +34,7 @@ import FeeEditor from "./FeeEditor";
 import FeeExtrasEditor from "./FeeExtrasEditor";
 import ClickFeedbackButton from "./ClickFeedbackButton";
 import RescheduleAwareSubmitButton from "./RescheduleAwareSubmitButton";
-import LocationCombobox from "./LocationCombobox";
+import { ShowLocationEditor } from "./LocationCombobox";
 import VenueCapacityEditor from "./VenueCapacityEditor";
 import SettlementEditor from "./SettlementEditor";
 import ProgramEditor from "./ProgramEditor";
@@ -251,6 +258,7 @@ export default async function ShowAkteV2Page({
   const venues = venuesResult.data || [];
   const organizers = organizersResult.data || [];
   const economics = economicsResult.data || null;
+  if (castResult.error) throw new Error(castResult.error.message);
   const rawCast = castResult.data || [];
   const travelLegs = travelResult.data || [];
   const payments = paymentsResult.data || [];
@@ -299,39 +307,16 @@ export default async function ShowAkteV2Page({
     .filter(Boolean)
     .join(" · ");
 
-  // Altbestand: markus_included bleibt lesbar.
-  // Falls in der neuen Besetzungstabelle noch kein Markus steht, wird er nur für V2 ergänzt.
-  const castForEditor = [...rawCast];
-  if (
-    show.markus_included === true &&
-    !castForEditor.some((person: any) =>
-      /markus schell/i.test(String(person.name || ""))
-    )
-  ) {
-    castForEditor.push({
-      name: "Markus Schell",
-      role: "Piano",
-      sort_order: castForEditor.length,
-    });
-  }
-
-  const hasMarkus =
-    show.markus_included === true ||
-    castForEditor.some((person: any) =>
-      /markus schell/i.test(String(person.name || ""))
-    );
-
-  const websiteCastDisplay = castForEditor
-    .filter(
-      (person: any) =>
-        person?.name &&
-        !/sonja gründemann/i.test(String(person.name))
-    )
-    .map((person: any) => String(person.name).trim())
-    .filter(Boolean)
-    .join(" & ");
-
-  const castLabel = hasMarkus ? "🎹 Mit Markus Schell" : "Solo";
+  const castForEditor = rawCast;
+  const additionalCast = castForEditor.filter(
+    (person) => person.name?.trim() && !isShowSonja(person.name)
+  );
+  const hasMarkus = additionalCast.some((person) => isMarkusSchell(person.name));
+  show.markus_included = hasMarkus;
+  const websiteCastDisplay = additionalCast.map((person) => person.name.trim()).join(" & ");
+  const castLabel = websiteCastDisplay
+    ? `${hasMarkus ? "🎹 " : ""}Mit ${websiteCastDisplay}`
+    : "Solo";
 
   const files = await Promise.all(
     (show.show_files || []).map(async (file: any) => {
@@ -399,12 +384,7 @@ export default async function ShowAkteV2Page({
     invoiceAmount,
   });
 
-  const hasAdditionalCast = castForEditor.some(
-    (person: any) =>
-      String(person?.name || "").trim() &&
-      !/^sonja(?:\s+gründemann)?$/i.test(String(person?.name || "").trim())
-  );
-  const teamInfoRelevant = Boolean(show.markus_included) || hasAdditionalCast;
+  const teamInfoRelevant = additionalCast.length > 0;
   const applicableChecklistBefore = CHECKLIST_BEFORE.filter(
     (label) => label !== "Markus / Team informiert" || teamInfoRelevant
   );
@@ -471,20 +451,62 @@ export default async function ShowAkteV2Page({
   const ticketKnowledgeStatus =
     show.ticket_sales_knowledge_status ||
     (ticketsSoldEntered ? "known" : "open");
-  const paymentComplete =
-    show.billing_status === "nicht_relevant" ||
-    (show.invoice_sent === true &&
-      invoiceAmount > 0 &&
-      paid >= invoiceAmount);
+  const unpaidShow = isUnpaidShow(show);
+  const billingState = showBilling(show, paid);
+  const invoiceNotRequired = billingState.exempt;
+  const paymentComplete = billingState.payment;
+  const showHasTakenPlace = !["option", "abgesagt"].includes(show.internal_status) &&
+    (["gespielt", "abgeschlossen"].includes(show.internal_status) || isPastShowDate(show.show_date));
+  const showFullyComplete = showHasTakenPlace &&
+    ticketKnowledgeStatus !== "open" &&
+    paymentComplete && postRated && economicsComplete;
 
-  const showFullyComplete =
-    ["gespielt", "abgeschlossen"].includes(String(show.internal_status || "")) &&
-    afterShowChecklistComplete &&
-    economicsComplete;
+  const nextStep = (() => {
+    if (show.internal_status === "abgesagt") return { title: "Show abgesagt" };
+    if (showFullyComplete) return { title: "Show abgeschlossen" };
+    if (show.internal_status === "option") return {
+      title: "Termin steht noch unter Option", action: "Buchungsstatus prüfen", href: "#show-booking-status",
+    };
+    if (showHasTakenPlace) {
+      if (!invoiceNotRequired && !show.settlement_confirmed && !billingState.invoice) return {
+        title: "Tatsächliche Gage bestätigen", action: "Zur Abrechnung", href: "#abrechnung",
+      };
+      if (!billingState.invoice) return {
+        title: "Rechnung noch offen", action: "Rechnung erfassen", href: "#rechnung-zahlung",
+      };
+      if (!paymentComplete) {
+        const remaining = Math.max(0, Math.round((invoiceAmount - paid) * 100) / 100);
+        if (invoiceAmount <= 0) return {
+          title: "Rechnungsbetrag fehlt", action: "Rechnungsbetrag ergänzen", href: "#rechnung-zahlung",
+        };
+        return {
+          title: `${paid > 0 ? "Teilzahlung erfasst" : "Wartet auf Zahlung"} · ${formatEuro(remaining)} offen`,
+          detail: show.settlement_confirmed ? "Gage bestätigt · Rechnung verschickt" : "Rechnung verschickt",
+          action: "Zahlung erfassen", href: "#rechnung-zahlung", focus: "[data-add-payment]",
+        };
+      }
+      if (!postRated) return { title: "Wie lief die Show?", action: "Show bewerten", href: "#show-bewertung" };
+      if (ticketKnowledgeStatus === "open") return { title: "Ticketzahlen klären", action: "Zu den Ticketzahlen", href: "#ticketzahlen" };
+      return { title: "Wirtschaftlichkeit abschließen", action: "Zur Wirtschaftlichkeit", href: `/admin/shows/${show.id}/economics` };
+    }
+    if (!show.show_date || !show.program || venueName === "Spielstätte offen") return {
+      title: "Showdaten ergänzen", action: "Showdaten öffnen", href: "#showdaten",
+    };
+    if (!show.start_time || !show.arrival_time) return {
+      title: "Beginn und Ankunft prüfen", action: "Ablauf öffnen", href: "#ablauf",
+    };
+    const task = smartTasks[0];
+    return task
+      ? { title: task.label, action: "Zum Abschnitt", href: task.href }
+      : { title: "Für den Auftritt ist alles vorbereitet" };
+  })();
 
   return (
-    <main className="pb-32 text-zinc-950">
-      <form id="show-main-form" action={saveShowV2Action}>
+    <main className={`pb-32 text-zinc-950 ${styles.record}`}>
+      <Link href={`/admin/shows?resume=${show.id}`} className="mb-4 inline-flex rounded-xl bg-white px-4 py-2 text-sm font-bold ring-1 ring-black/10">
+        ← Zurück zu den Shows
+      </Link>
+      <form id="show-main-form" action={submitShowV2Action}>
         <input type="hidden" name="id" value={show.id} />
         <input type="hidden" name="original_show_date" value={show.copy_setup_pending ? "" : (show.show_date || "")} />
 
@@ -564,23 +586,19 @@ export default async function ShowAkteV2Page({
 
                 <div className="mt-5 flex flex-wrap gap-2">
                   <label className="relative">
-                    <span className="sr-only">Showstatus</span>
+                    <span className="sr-only">Buchungsstatus</span>
                     <select
+                      id="show-booking-status"
                       form="show-main-form"
                       name="internal_status"
-                      defaultValue={show.internal_status || "option"}
-                      aria-label="Showstatus"
+                      defaultValue={["option", "abgesagt"].includes(show.internal_status) ? show.internal_status : "fix"}
+                      aria-label="Buchungsstatus"
                       className="h-8 cursor-pointer appearance-none rounded-full bg-emerald-50 pl-3 pr-8 text-xs font-black text-emerald-700 ring-1 ring-emerald-100 outline-none transition hover:bg-emerald-100"
                     >
                       <option value="option">Option</option>
                       <option value="fix">Fix gebucht</option>
-                      <option value="gespielt">Gespielt</option>
-                      <option value="abgeschlossen">Abgeschlossen</option>
                       <option value="abgesagt">Abgesagt</option>
                     </select>
-                    <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[9px] font-black text-emerald-700">
-                      ▾
-                    </span>
                   </label>
 
                   <span className="rounded-full bg-[#fbf7ef] px-3 py-2 text-xs font-black text-zinc-800">
@@ -657,10 +675,7 @@ export default async function ShowAkteV2Page({
                     </details>
                   )}
 
-                  {(isPastShowDate(show.show_date) ||
-                    ["gespielt", "abgeschlossen"].includes(
-                      String(show.internal_status || "")
-                    )) && (
+                  {showHasTakenPlace && (
                     <>
                       {showFullyComplete ? (
                         <span className="rounded-full bg-emerald-50 px-3 py-2 text-xs font-black text-emerald-700 ring-1 ring-emerald-100">
@@ -804,6 +819,26 @@ export default async function ShowAkteV2Page({
             </div>
           </header>
 
+          <section aria-labelledby="show-next-step" className="flex flex-wrap items-center justify-between gap-4 rounded-[1.55rem] border-l-4 border-[#b7eb55] bg-white p-5 shadow-sm ring-1 ring-black/5 sm:p-6">
+            <div className="min-w-0">
+              <h2 id="show-next-step" className="text-xs font-black uppercase tracking-widest text-zinc-600">Was ist jetzt zu tun?</h2>
+              <p className="mt-1 text-xl font-black tracking-tight sm:text-2xl">{nextStep.title}</p>
+              {nextStep.detail && <p className="mt-1 text-sm text-zinc-600">{nextStep.detail}</p>}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {nextStep.href && (
+                <ShowStepLink href={nextStep.href} focus={nextStep.focus ?? (nextStep.href === "#show-booking-status" ? "#show-booking-status" : undefined)} className="rounded-xl bg-[#bef168] px-4 py-2.5 text-sm font-black hover:bg-[#afe64e]">
+                  {nextStep.action}
+                </ShowStepLink>
+              )}
+              {showHasTakenPlace && !postRated && nextStep.href !== "#show-bewertung" && (
+                <ShowStepLink href="#show-bewertung" className="rounded-xl bg-white px-4 py-2.5 text-sm font-bold ring-1 ring-black/10 hover:bg-[#fbf7ef]">
+                  Show bewerten
+                </ShowStepLink>
+              )}
+            </div>
+          </section>
+
           {/* COMMAND CENTER */}
           <section className="rounded-[1.55rem] bg-white p-5 shadow-sm ring-1 ring-black/5 sm:p-6">
             <div className="flex flex-wrap items-start justify-between gap-4">
@@ -811,7 +846,7 @@ export default async function ShowAkteV2Page({
                 <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#eef4ff] text-xl font-black text-[#2867d8]">✓</span>
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-3">
-                    <h2 className="text-2xl font-black tracking-tight">Was ist jetzt zu tun?</h2>
+                    <h2 className="text-2xl font-black tracking-tight">Aufgaben &amp; Wiedervorlagen</h2>
                     <div className="max-w-2xl rounded-xl bg-[#f7faff] px-3.5 py-2 text-xs font-semibold leading-5 text-zinc-600 ring-1 ring-[#e6eefb]">
                       <span className="font-black text-[#2867d8]">ⓘ Tipp:</span>{" "}
                       Konkrete Aufgaben hier eintragen – z. B. „Nicole wegen Vertrag anrufen“.
@@ -978,14 +1013,19 @@ export default async function ShowAkteV2Page({
               <div className="mt-5 border-t border-black/5 pt-5">
                 <h3 className="text-sm font-black text-zinc-900">Nach der Show</h3>
                 <div className="mt-3 grid gap-3 md:grid-cols-3">
-                  {CHECKLIST_AFTER.map((label) => (
-                    <ChecklistRow
-                      key={label}
-                      label={label}
-                      checked={checklist.state[label] === true}
-                      manual={true}
-                    />
-                  ))}
+                  {CHECKLIST_AFTER.map((label) => {
+                    const notRequired = invoiceNotRequired && label !== "Show bewertet";
+                    return (
+                      <ChecklistRow
+                        key={label}
+                        label={notRequired
+                          ? label === "Rechnung verschickt" ? "Rechnung nicht erforderlich" : "Zahlung nicht erforderlich"
+                          : label}
+                        checked={checklist.state[label] === true}
+                        manual={label === "Show bewertet"}
+                      />
+                    );
+                  })}
                 </div>
               </div>
             </div>
@@ -1042,11 +1082,13 @@ export default async function ShowAkteV2Page({
                       </Link>
                     </div>
                   </div>
-                  <LocationCombobox
+                  <ShowLocationEditor
+                    key={JSON.stringify([show.id, show.venue_id, show.venue, show.city, show.venue_address])}
                     venues={venues}
-                    defaultValue={show.venue_id}
-                    hideLabel
-                    hideHint
+                    venueId={show.venue_id}
+                    venueName={show.venue}
+                    city={show.city}
+                    address={show.venue_address}
                   />
                 </div>
 
@@ -1088,7 +1130,7 @@ export default async function ShowAkteV2Page({
               preview={[
                 contractPartnerName,
                 show.contact_name,
-                show.contact_email,
+                show.contact_email?.trim() || show.contact_phone,
               ]}
             >
               <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_auto] md:items-end">
@@ -1155,6 +1197,7 @@ export default async function ShowAkteV2Page({
               title="Vertrag & Finanzen"
               state={sectionStates.contract}
               preview={[
+                show.contract_status === "nicht_erforderlich" ? "Kein schriftlicher Vertrag nötig" : null,
                 feePreview(show),
                 ticketPricePreview(ticketCategories, show.ticket_prices),
               ]}
@@ -1184,14 +1227,14 @@ export default async function ShowAkteV2Page({
                   />
                   <Select
                     name="contract_status"
-                    label="Vertrag"
-                    defaultValue={show.contract_status}
+                    label="Vertragsstatus"
+                    defaultValue={show.contract_status || "offen"}
                     options={[
                       ["offen", "Vertrag offen"],
                       ["wartet_auf_vertragspartner", "Wartet auf Vertragspartner"],
                       ["wartet_auf_kuenstler", "Wartet auf Künstler:in"],
                       ["erledigt", "Vertrag erledigt"],
-                      ["nicht_erforderlich", "Nicht erforderlich"],
+                      ["nicht_erforderlich", "Mündlich vereinbart / kein schriftlicher Vertrag nötig"],
                     ]}
                   />
                   <div className="pt-1 [&_a]:block [&_a]:max-w-full [&_a]:truncate">
@@ -1531,7 +1574,7 @@ export default async function ShowAkteV2Page({
               <ShowdayCard title="Menschen & Kontakte">
                 <ShowdayLine
                   label="Besetzung"
-                  value={showdayCastPreview(castForEditor)}
+                  value={castPreview(castForEditor)}
                 />
                 <ShowdayLine
                   label="Showtag"
@@ -1623,22 +1666,26 @@ export default async function ShowAkteV2Page({
               icon="🧾"
               title="Abrechnung"
               state={
-                show.billing_status === "nicht_relevant" ||
-                Number(show.settlement_total_amount || 0) > 0
+                invoiceNotRequired ||
+                (show.settlement_confirmed && show.settlement_total_amount != null)
                   ? "done"
                   : "open"
               }
               doneLabel="✓ Geklärt"
               preview={[
-                show.billing_status === "nicht_relevant"
-                  ? "Nicht relevant"
-                  : show.settlement_total_amount
+                unpaidShow
+                  ? "Unentgeltlicher Auftritt · 0 €"
+                  : invoiceNotRequired
+                  ? "Nicht erforderlich"
+                  : show.settlement_confirmed && show.settlement_total_amount != null
                     ? `${formatEuro(Number(show.settlement_total_amount))} Künstlerumsatz`
                     : "Abrechnung offen",
-                show.fee_model ? `Modell: ${String(show.fee_model)}` : null,
+                !unpaidShow && show.fee_model ? `Modell: ${String(show.fee_model)}` : null,
               ]}
             >
-              <SettlementEditor show={show} categories={ticketCategories} />
+              {unpaidShow ? (
+                <p className="text-sm font-semibold text-zinc-600">Gage 0 € · Keine Abrechnung erforderlich.</p>
+              ) : <SettlementEditor key={saved || show.id} show={show} categories={ticketCategories} />}
             </FormSection>
 
             <FormSection
@@ -1648,9 +1695,9 @@ export default async function ShowAkteV2Page({
               state={paymentComplete ? "done" : "open"}
               doneLabel="✓ Erledigt"
               preview={[
-                show.invoice_sent ? "Rechnung verschickt" : "Rechnung offen",
+                invoiceNotRequired ? "Rechnung und Zahlung nicht erforderlich" : show.invoice_sent ? "Rechnung verschickt" : "Rechnung offen",
                 invoiceAmount > 0 ? formatEuro(invoiceAmount) : null,
-                paymentComplete
+                invoiceNotRequired ? null : paymentComplete
                   ? "Zahlung vollständig"
                   : invoiceAmount > 0
                     ? `${formatEuro(Math.max(invoiceAmount - paid, 0))} offen`
@@ -1661,7 +1708,7 @@ export default async function ShowAkteV2Page({
                 <div className="self-end">
                   <CheckTile
                     name="invoice_sent"
-                    label="Rechnung verschickt"
+                    label={unpaidShow ? "Rechnung verschickt (optional)" : "Rechnung verschickt"}
                     defaultChecked={show.invoice_sent === true}
                   />
                 </div>
@@ -1765,7 +1812,7 @@ export default async function ShowAkteV2Page({
               preview={[
                 `${[
                   ticketKnowledgeStatus !== "open",
-                  show.invoice_sent === true || show.billing_status === "nicht_relevant",
+                  show.invoice_sent === true || invoiceNotRequired,
                   paymentComplete,
                   postRated,
                   economicsComplete,
@@ -1774,8 +1821,8 @@ export default async function ShowAkteV2Page({
             >
               <div className="grid gap-2 md:grid-cols-2">
                 <CompletionLine label="Ticketzahlen erfasst / nicht weitergegeben" done={ticketKnowledgeStatus !== "open"} />
-                <CompletionLine label="Rechnung verschickt / nicht relevant" done={show.invoice_sent === true || show.billing_status === "nicht_relevant"} />
-                <CompletionLine label="Zahlung vollständig" done={paymentComplete} />
+                <CompletionLine label={invoiceNotRequired ? "Rechnung nicht erforderlich" : "Rechnung verschickt"} done={show.invoice_sent === true || invoiceNotRequired} />
+                <CompletionLine label={invoiceNotRequired ? "Zahlung nicht erforderlich" : "Zahlung vollständig"} done={paymentComplete} />
                 <CompletionLine label="Show bewertet" done={postRated} />
                 <CompletionLine label="Wirtschaftlichkeit abgeschlossen" done={economicsComplete} />
               </div>
@@ -1906,7 +1953,7 @@ export default async function ShowAkteV2Page({
           <div className="mx-auto flex max-w-7xl items-center justify-between gap-3">
             <div>
               <p className="text-sm font-black">
-                {saved ? "✓ Gespeichert" : "Show-Akte"}
+                Show-Akte
               </p>
               <p className="mt-0.5 text-xs font-semibold text-zinc-400">
                 Änderungen werden direkt in der Show-Akte gespeichert.
@@ -1915,6 +1962,7 @@ export default async function ShowAkteV2Page({
 
             <RescheduleAwareSubmitButton
               formId="show-main-form"
+              saveAction={saveShowV2Action}
               originalDate={show.show_date || ""}
               idleLabel="Speichern →"
               savingLabel="Wird gespeichert …"
@@ -2101,11 +2149,33 @@ async function saveShowAcquisitionAction(formData: FormData) {
    SAVE
    ============================================================ */
 
-async function saveShowV2Action(formData: FormData) {
+async function submitShowV2Action(formData: FormData) {
+  "use server";
+  const result = await saveShowV2Action(formData);
+  if ("error" in result) throw new Error(result.error);
+  redirect(result.redirectTo);
+}
+
+async function saveShowV2Action(formData: FormData): Promise<{ error: string } | { redirectTo: string }> {
   "use server";
 
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { error: "Bitte melde dich erneut an." };
+  const { data: profile } = await supabase.from("profiles").select("role").eq("id", user.id).maybeSingle();
+  if (!["admin", "sonja"].includes(profile?.role ?? "")) {
+    return { error: "Du hast keine Berechtigung, diese Show-Akte zu speichern." };
+  }
+
   const id = str(formData.get("id"));
-  if (!id) return;
+  if (!id) return { error: "Die Show-Akte konnte nicht zugeordnet werden." };
+
+  const paymentRows = parseJsonArray(formData.get("payments_json"));
+  if (paymentRows.some((row) => !nullable(row.payment_date) && numOrNull(row.amount) !== null)) {
+    return { error: "Bitte bei einer eingetragenen Zahlung auch das Datum angeben." };
+  }
+
+  const castRows = parseJsonArray(formData.get("show_cast_json"));
 
   const { data: current, error: currentError } = await supabaseAdmin
     .schema("booking")
@@ -2121,6 +2191,16 @@ async function saveShowV2Action(formData: FormData) {
       contact_email,
       contact_phone,
       fee,
+      fee_model,
+      fee_base_amount,
+      billing_status,
+      invoice_sent,
+      invoice_amount,
+      settlement_confirmed,
+      settlement_total_amount,
+      fee_artist_share,
+      fee_combination_mode,
+      fee_share_threshold,
       internal_status,
       follow_up_date,
       show_follow_up_date,
@@ -2139,7 +2219,11 @@ async function saveShowV2Action(formData: FormData) {
     );
   }
 
-  const venueId = nullable(formData.get("venue_id"));
+  const manualLocation = formData.get("show_location_mode") === "manual";
+  const manualVenueName = manualLocation ? nullable(formData.get("show_location_name")) : null;
+  if (manualLocation && !manualVenueName) throw new Error("Bitte einen Spielort eingeben.");
+
+  const venueId = manualLocation ? null : nullable(formData.get("venue_id"));
   const organizerId = nullable(formData.get("organizer_id"));
 
   const venueChanged = venueId !== (current.venue_id || null);
@@ -2233,12 +2317,6 @@ async function saveShowV2Action(formData: FormData) {
     ? String(rawSubmittedInternalStatus)
     : String(current.internal_status || "option");
 
-  // Failsafe: Eine bereits echte Buchung darf durch einen normalen Akten-Save
-  // niemals unbemerkt wieder zur Option werden.
-  if (String(current.internal_status || "") !== "option" && submittedInternalStatus === "option") {
-    submittedInternalStatus = String(current.internal_status || "fix");
-  }
-
   // Show-WVL ist bewusst getrennt vom alten follow_up_date.
   // Das alte Feld kann historische/andere Wiedervorlagen enthalten und bleibt unangetastet.
   const submittedShowFollowUpDate = formData.has("show_follow_up_date")
@@ -2261,6 +2339,7 @@ async function saveShowV2Action(formData: FormData) {
   const patch: Record<string, any> = {
     venue_id: venueId,
     organizer_id: organizerId,
+    markus_included: castRows.some((row) => isMarkusSchell(row.name)),
 
     program: nullable(formData.get("program")),
     show_date: showDate,
@@ -2271,17 +2350,17 @@ async function saveShowV2Action(formData: FormData) {
     ),
     capacity: intOrNull(formData.get("capacity")),
 
-    venue: venueChanged
-      ? venue?.name || current.venue
-      : current.venue,
+    venue: manualLocation
+      ? manualVenueName
+      : venueChanged && venue ? venue.name : current.venue,
 
-    city: venueChanged
-      ? venue?.city || current.city
-      : current.city,
+    city: manualLocation
+      ? nullable(formData.get("show_location_city"))
+      : venueChanged && venue ? venue.city : current.city,
 
-    venue_address: venueChanged
-      ? venueAddress || current.venue_address
-      : current.venue_address,
+    venue_address: manualLocation
+      ? nullable(formData.get("show_location_address"))
+      : venueChanged && venue ? venueAddress : current.venue_address,
 
     contact_name:
       nullable(formData.get("contact_name")) ||
@@ -2311,7 +2390,9 @@ async function saveShowV2Action(formData: FormData) {
       ? nullable(formData.get("fee"))
       : current.fee,
 
-    fee_model: nullable(formData.get("fee_model")),
+    fee_model: nullable(formData.get("fee_model_choice")) === "unpaid"
+      ? "fixed"
+      : nullable(formData.get("fee_model_choice") ?? formData.get("fee_model")),
     fee_base_amount: numOrNull(formData.get("fee_base_amount")),
     fee_artist_share: numOrNull(formData.get("fee_artist_share")),
     fee_organizer_share: numOrNull(formData.get("fee_organizer_share")),
@@ -2534,81 +2615,141 @@ async function saveShowV2Action(formData: FormData) {
     copy_source_show_id: current.copy_setup_pending && showDate ? null : current.copy_source_show_id,
   };
 
+  const confirmActualSettlement = formData.get("confirm_actual_settlement") === "1";
+  if (confirmActualSettlement) {
+    const calculationFields = [
+      "fee_model", "fee_base_amount", "fee_artist_share", "fee_combination_mode", "fee_share_threshold",
+    ] as const;
+    if (patch.settlement_method === "tickets" &&
+        calculationFields.some((field) => String(current[field] ?? "") !== String(patch[field] ?? ""))) {
+      return { error: "Bitte zuerst die geänderten Konditionen speichern und danach die Berechnung übernehmen." };
+    }
+    if (patch.settlement_total_amount === null || patch.settlement_total_amount < 0) {
+      return { error: "Bitte einen gültigen Betrag für die tatsächliche Abrechnung eingeben." };
+    }
+  } else {
+    delete patch.settlement_method;
+    delete patch.settlement_share_amount;
+    delete patch.settlement_total_amount;
+    delete patch.settlement_confirmed;
+  }
+
+  if (isUnpaidShow({ fee_model: patch.fee_model, fee_base_amount: patch.fee_base_amount })) {
+    if (!isUnpaidShow(current) && (
+      current.invoice_sent || Number(current.invoice_amount) > 0 ||
+      (current.settlement_confirmed && Number(current.settlement_total_amount) > 0) ||
+      patch.invoice_sent || Number(patch.invoice_amount) > 0 ||
+      paymentRows.some((row) => Number(numOrNull(row.amount)) !== 0)
+    )) {
+      return { error: "Für diese Show sind bereits eine Rechnung, Zahlung oder bestätigte Gage erfasst. Bitte prüfe zuerst die Abrechnung." };
+    }
+    patch.billing_status = "nicht_relevant";
+    if (isUnpaidShow(current) && current.settlement_confirmed) {
+      delete patch.settlement_total_amount;
+      delete patch.settlement_method;
+      delete patch.settlement_share_amount;
+      delete patch.settlement_confirmed;
+    } else {
+      patch.settlement_total_amount = 0;
+      patch.settlement_method = null;
+      patch.settlement_share_amount = null;
+      patch.settlement_confirmed = false;
+    }
+  } else if (isUnpaidShow(current)) {
+    if (current.billing_status === "nicht_relevant") patch.billing_status = "offen";
+    patch.settlement_total_amount = null;
+    patch.settlement_confirmed = false;
+  }
+
+  const paidAmount = paymentRows.reduce((total, row) => total + (numOrNull(row.amount) ?? 0), 0);
+  const billing = showBilling({
+    fee_model: patch.fee_model,
+    fee_base_amount: patch.fee_base_amount,
+    billing_status: patch.billing_status ?? current.billing_status,
+    invoice_sent: patch.invoice_sent,
+    invoice_amount: patch.invoice_amount,
+  }, paidAmount);
+  patch.billing_status = billing.exempt ? "nicht_relevant" : billing.payment ? "bezahlt" : "offen";
+  if (submittedInternalStatus === "abgesagt" && showDate && showDate < berlinToday()) {
+    patch.website_visible = false;
+  }
+  if (submittedInternalStatus === "fix" && showDate && showDate < berlinToday()) {
+    patch.internal_status = "gespielt";
+  }
+
   const updateResult = await supabaseAdmin
     .schema("booking")
     .from("shows")
     .update(patch)
-    .eq("id", id);
+    .eq("id", id)
+    .select("id")
+    .single();
 
   if (updateResult.error) {
-    throw new Error(updateResult.error.message);
+    console.error("Show-Akte: Showdaten speichern", id, updateResult.error);
+    return { error: "Die Showdaten konnten nicht gespeichert werden." };
   }
 
-  if (venueId && formData.get("capacity_update_scope") === "venue") {
-    const capacity = intOrNull(formData.get("capacity"));
-    if (capacity !== null) {
-      const venueUpdate = await supabaseAdmin.from("venues").update({ capacity }).eq("id", venueId);
-      if (venueUpdate.error) throw new Error(venueUpdate.error.message);
+  let section = "Kapazität der Spielstätte";
+  try {
+    if (venueId && formData.get("capacity_update_scope") === "venue") {
+      const capacity = intOrNull(formData.get("capacity"));
+      if (capacity !== null) {
+        const venueUpdate = await supabaseAdmin.from("venues").update({ capacity }).eq("id", venueId);
+        if (venueUpdate.error) throw venueUpdate.error;
+      }
     }
+
+    section = "Besetzung";
+    await replaceCast(id, castRows);
+
+    section = "Reiseplanung";
+    await replaceTravel(id, parseJsonArray(formData.get("travel_legs_json")));
+
+    section = "Zahlungen";
+    await replacePayments(id, paymentRows);
+
+    section = "Zusatzhonorare";
+    await replaceFeeExtras(id, parseJsonArray(formData.get("fee_extras_json")));
+
+    section = "Ticketdaten";
+    await replaceTicketCategories(
+      id,
+      parseJsonArray(formData.get("ticket_categories_json")),
+      parseJsonArray(formData.get("ticket_sales_json")),
+    );
+
+    section = "Wirtschaftlichkeit";
+    await syncSettlementToEconomics(id, patch.settlement_total_amount, patch.settlement_confirmed);
+  } catch (error) {
+    console.error("Show-Akte: Teilbereich speichern", id, section, error);
+    return { error: `Speichern fehlgeschlagen (${section}). Andere Bereiche können bereits gespeichert sein.` };
   }
-
-  const castRows = parseJsonArray(
-    formData.get("show_cast_json")
-  );
-  await replaceCast(id, castRows);
-
-  const travelRows = parseJsonArray(
-    formData.get("travel_legs_json")
-  );
-  await replaceTravel(id, travelRows);
-
-  const paymentRows = parseJsonArray(
-    formData.get("payments_json")
-  );
-  await replacePayments(id, paymentRows);
-
-  const feeExtraRows = parseJsonArray(
-    formData.get("fee_extras_json")
-  );
-  await replaceFeeExtras(id, feeExtraRows);
-
-  const categoryRows = parseJsonArray(
-    formData.get("ticket_categories_json")
-  );
-  const salesRows = parseJsonArray(
-    formData.get("ticket_sales_json")
-  );
-  await replaceTicketCategories(id, categoryRows, salesRows);
-
-  const markusIncluded = castRows.some((row: any) =>
-    /markus schell/i.test(String(row.name || ""))
-  );
-
-  await supabaseAdmin
-    .schema("booking")
-    .from("shows")
-    .update({ markus_included: markusIncluded })
-    .eq("id", id);
-
-  await syncSettlementToEconomics(id, patch.settlement_total_amount, patch.settlement_confirmed);
 
   revalidatePath(`/admin/shows/${id}/v2`);
   revalidatePath(`/admin/shows/${id}`);
   revalidatePath("/admin/shows");
+  revalidatePath(`/admin/shows/${id}/economics`);
+  revalidatePath("/admin");
+  revalidatePath("/admin/markus");
+  revalidatePath("/admin/markus/tourkarte");
 
-  redirect(`/admin/shows/${id}?saved=${Date.now()}`);
+  return { redirectTo: `/admin/shows/${id}?saved=${Date.now()}` };
 }
 
 async function syncSettlementToEconomics(showId: string, settlementTotal: number | null, confirmed: boolean) {
-  if (!confirmed || settlementTotal === null) return;
+  if (!confirmed || settlementTotal == null) return;
   const { data: existing, error } = await supabaseAdmin.schema("booking").from("show_economics").select("*").eq("show_id", showId).maybeSingle();
   if (error) throw new Error(error.message);
   const revenueItems = Array.isArray(existing?.revenue_items) ? existing.revenue_items : [];
-  const extraRevenue = revenueItems.reduce((sum: number, item: any) => sum + (Number(item?.amount) || 0), 0);
+  const extraRevenue = additionalShowRevenue(revenueItems, settlementTotal).reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
   const costItems = Array.isArray(existing?.cost_items) ? existing.cost_items : [];
   const storedCosts = costItems.reduce((sum: number, item: any) => sum + (Number(item?.amount) || 0), 0);
   const revenueTotal = settlementTotal + extraRevenue;
-  const payload: any = { show_id: showId, revenue_total: revenueTotal, revenue_type: "show_settlement", revenue_items: revenueItems, profit: revenueTotal - storedCosts };
+  const previousCosts = existing?.profit != null && existing.revenue_total != null
+    ? Number(existing.revenue_total) - Number(existing.profit)
+    : storedCosts;
+  const payload = { show_id: showId, revenue_total: revenueTotal, revenue_type: "show_settlement", profit: revenueTotal - previousCosts };
   const result = existing
     ? await supabaseAdmin.schema("booking").from("show_economics").update(payload).eq("show_id", showId)
     : await supabaseAdmin.schema("booking").from("show_economics").insert(payload);
@@ -2920,14 +3061,14 @@ function getSectionStates({
 
   const travelReadyState =
     travelPlanningReady &&
-    ["organizer", "buyout", "not_required"].includes(
+    ["organizer", "buyout", "not_required", "self_funded", "private_stay"].includes(
       String(show.accommodation_status || "")
     );
 
   const travelHasPlan =
     String(show.travel_planning_status || "") === "planning_required" ||
     travelLegs.length > 0 ||
-    ["organizer", "buyout", "not_required"].includes(
+    ["organizer", "buyout", "not_required", "self_funded", "private_stay"].includes(
       String(show.accommodation_status || "")
     );
 
@@ -2941,22 +3082,23 @@ function getSectionStates({
     showdata: state(
       phaseOver || Boolean(
         show.program &&
-          show.venue_id &&
+          (show.venue_id || show.venue?.trim()) &&
           show.show_date &&
           show.start_time &&
-          show.capacity
+          (!show.venue_id || show.capacity)
       )
     ),
 
     contact: state(
-      phaseOver || Boolean(show.contact_name && show.contact_email)
+      phaseOver || Boolean(
+        show.contact_name?.trim() &&
+          (show.contact_email?.trim() || show.contact_phone?.trim())
+      )
     ),
 
     contract: state(
-      ["erledigt", "nicht_erforderlich"].includes(
-        String(show.contract_status || "")
-      ) &&
-        Boolean(show.invoice_recipient_source)
+      show.contract_status === "nicht_erforderlich" ||
+      (show.contract_status === "erledigt" && Boolean(show.invoice_recipient_source))
     ),
 
     cast: state(phaseOver || show.cast_confirmed === true),
@@ -3050,13 +3192,9 @@ function buildChecklistView({
           show.checklist?.["GEMA erledigt"]
       ),
 
-    "Rechnung verschickt":
-      show.invoice_sent === true ||
-      Boolean(show.checklist?.["Rechnung verschickt"]),
+    "Rechnung verschickt": showBilling(show, paid).invoice,
 
-    "Zahlung vollständig":
-      (invoiceAmount > 0 && paid >= invoiceAmount) ||
-      Boolean(show.checklist?.["Zahlung vollständig"]),
+    "Zahlung vollständig": showBilling(show, paid).payment,
 
     "Show bewertet":
       Boolean(
@@ -3107,27 +3245,31 @@ function getSmartTasks({
     push("GEMA geklärt", "#arbeitsliste", true);
   }
 
-  if (show.contract_status === "erledigt" && !hasContractFile) tasks.push({ label: "Vertrag hochladen", href: "#vertrag-finanzen", manual: false });
+  if (!played && !cancelled && show.contract_status === "erledigt" && !hasContractFile) tasks.push({ label: "Vertrag hochladen", href: "#vertrag-finanzen", manual: false });
 
   if (finalCheck?.visible && !finalCheck.ready) {
     tasks.unshift({ label: "🧭 Finalcheck: Sind wir wirklich spielbereit?", href: "#finalcheck", manual: false });
   }
 
-  if (played) {
+  if (played && !cancelled && show.internal_status !== "option") {
     const travelCostMissing = travelLegs.some((leg: any) => leg?.transport_type && (leg.actual_cost === null || leg.actual_cost === undefined || String(leg.actual_cost).trim() === ""));
-    if (travelCostMissing) tasks.push({ label: "Reisekosten nachtragen", href: "#anreise", manual: false });
+    if (!economics?.completed_at && travelCostMissing) tasks.push({ label: "Reisekosten nachtragen", href: "#anreise", manual: false });
 
     const hotelCostMissing = String(show.accommodation_status || "") === "buyout" && (show.accommodation_actual_cost === null || show.accommodation_actual_cost === undefined || String(show.accommodation_actual_cost).trim() === "");
-    if (hotelCostMissing) tasks.push({ label: "Hotelkosten nachtragen", href: "#anreise", manual: false });
+    if (!economics?.completed_at && hotelCostMissing) tasks.push({ label: "Hotelkosten nachtragen", href: "#anreise", manual: false });
 
     if (
       show.billing_status !== "nicht_relevant" &&
       !checklistState["Rechnung verschickt"]
     ) {
       tasks.push({ label: "Rechnung verschicken", href: "#rechnung-zahlung", manual: false });
-    } else if (show.billing_status !== "nicht_relevant" && Number(show.invoice_amount || 0) > 0 && !checklistState["Zahlung vollständig"]) {
-      const due = show.invoice_due_date ? new Date(`${show.invoice_due_date}T23:59:59`) : null;
-      if (!due || due.getTime() <= Date.now()) tasks.push({ label: "Zahlung nachhalten", href: "#rechnung-zahlung", manual: false, followUpDate: show.invoice_due_date });
+    } else if (show.billing_status !== "nicht_relevant" && !checklistState["Zahlung vollständig"]) {
+      if (!(Number(show.invoice_amount) > 0)) {
+        tasks.push({ label: "Rechnungsbetrag ergänzen", href: "#rechnung-zahlung", manual: false });
+      } else {
+        const due = show.invoice_due_date ? new Date(`${show.invoice_due_date}T23:59:59`) : null;
+        if (!due || due.getTime() <= Date.now()) tasks.push({ label: "Zahlung nachhalten", href: "#rechnung-zahlung", manual: false, followUpDate: show.invoice_due_date });
+      }
     }
 
     const ticketStatus = show.ticket_sales_knowledge_status || (ticketsSoldEntered ? "known" : "open");
@@ -3140,7 +3282,7 @@ function getSmartTasks({
       economics.profit === undefined ||
       !economics.completed_at;
 
-    if (economicsIncomplete && !travelCostMissing && !hotelCostMissing) {
+    if (!economics?.completed_at && economicsIncomplete && !travelCostMissing && !hotelCostMissing) {
       tasks.push({
         label:
           economics?.profit !== null && economics?.profit !== undefined
@@ -3261,7 +3403,7 @@ function buildFinalCheck({ show, sectionStates, checklistState }: { show: any; s
   const items = [
     { label: "Technik bestätigt", done: sectionStates.tech === "done", href: "#technik" },
     { label: "Ablauf klar", done: sectionStates.schedule === "done" || checklistState["Ablauf geklärt"] === true, href: "#ablauf" },
-    { label: "Hotel klar", done: ["organizer", "buyout", "not_required"].includes(String(show.accommodation_status || "")), href: "#anreise" },
+    { label: "Hotel klar", done: ["organizer", "buyout", "not_required", "self_funded", "private_stay"].includes(String(show.accommodation_status || "")), href: "#anreise" },
     { label: "Homepage online", done: show.website_visible === true, href: "#website-tickets" },
     { label: "Ticketlink / Eintritt geklärt", done: show.free_entry === true || Boolean(show.ticket_link), href: "#website-tickets" },
     { label: "Promo gelaufen", done: !promoNeeded || Boolean(show.promo_sent_at) || show.promo_send_status === "sent", href: "#promo" },
@@ -3307,8 +3449,7 @@ function defaultShowFollowUpDate(showDate?: string | null) {
 }
 
 function todayDateKey() {
-  const today = new Date();
-  return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+  return berlinToday();
 }
 
 function isPastShowDate(date?: string | null) {
@@ -3468,9 +3609,9 @@ function FormSection({
   return (
     <details
       id={id}
-className="group scroll-mt-6 overflow-visible rounded-[1.15rem] bg-white shadow-sm ring-1 ring-black/5"
+      className="group scroll-mt-6 overflow-visible rounded-[1.15rem] bg-white shadow-sm ring-1 ring-black/5"
     >
-      <summary className="list-none cursor-pointer px-4 py-3 transition hover:bg-[#fbfaf7] [&::-webkit-details-marker]:hidden">
+      <summary className="list-none group/section-heading cursor-pointer rounded-[inherit] bg-transparent px-4 py-3 group-open:rounded-b-none focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#66753b] [&::-webkit-details-marker]:hidden">
         <div className="grid min-h-[42px] items-center gap-x-4 gap-y-1 md:grid-cols-[235px_minmax(0,1fr)_auto_22px]">
           <div className="flex min-w-0 items-center gap-3">
             <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#f7f8fa] text-base">
@@ -3513,13 +3654,13 @@ className="group scroll-mt-6 overflow-visible rounded-[1.15rem] bg-white shadow-
                 : "Offen"}
           </span>
 
-          <span className="justify-self-end text-lg font-black text-zinc-500 transition group-open:rotate-90">
+          <span className="justify-self-end text-lg font-black text-zinc-500 transition group-open:rotate-90 group-hover/section-heading:text-zinc-950">
             ›
           </span>
         </div>
       </summary>
 
-      <div className="border-t border-black/5 bg-[#fffdf9] p-4 sm:p-5">
+      <div className="rounded-b-[1.15rem] border-t border-black/5 bg-[#fffdf9] p-4 sm:p-5">
         <div className="space-y-3">{children}</div>
       </div>
     </details>
@@ -3867,31 +4008,13 @@ function MiniMetric({
    PREVIEW HELPERS
    ============================================================ */
 
-function castPreview(cast: any[]) {
-  if (!cast.length) return "Sonja Gründemann · solo";
+function castPreview(cast: { name?: string | null; role?: string | null }[]) {
+  const additional = cast.filter((person) => person.name?.trim() && !isShowSonja(person.name));
+  if (!additional.length) return "Sonja Gründemann · solo";
 
   return [
     "Sonja Gründemann",
-    ...cast.map(
-      (person: any) =>
-        `${person.name}${
-          person.role ? ` (${person.role})` : ""
-        }`
-    ),
-  ].join(" · ");
-}
-
-function showdayCastPreview(cast: any[]) {
-  if (!cast.length) return "Sonja Gründemann · solo";
-
-  return [
-    "Sonja Gründemann",
-    ...cast.map(
-      (person: any) =>
-        `${person.name}${
-          person.role ? ` (${person.role})` : ""
-        }`
-    ),
+    ...additional.map((person) => person.role ? `${person.name} (${person.role})` : person.name),
   ].join(" · ");
 }
 
@@ -4029,6 +4152,9 @@ function accommodationPreview(show: any) {
     show.accommodation_status ||
     legacyAccommodation(show);
 
+  if (status === "self_funded") return "Selbst organisiert · ohne Kostenübernahme";
+  if (status === "private_stay") return "Private Übernachtung";
+
   if (status === "not_required") {
     return "Unterkunft nicht erforderlich";
   }
@@ -4115,16 +4241,6 @@ function invoiceRecipientLabel(
   return "Rechnung an Vertragspartner";
 }
 
-function contractStatusLabel(
-  status?: string | null
-) {
-  if (status === "erledigt")
-    return "Vertrag erledigt";
-  if (status === "nicht_erforderlich")
-    return "Kein Vertrag nötig";
-  return "Vertrag offen";
-}
-
 function playAgainLabel(value?: string | null) {
   if (value === "yes") return "Ja";
   if (value === "maybe") return "Vielleicht";
@@ -4133,6 +4249,7 @@ function playAgainLabel(value?: string | null) {
 }
 
 function feePreview(show: any) {
+  if (isUnpaidShow(show)) return "Unentgeltlicher Auftritt · 0 €";
   const model = String(show.fee_model || "");
   const amount =
     show.fee_base_amount !== null &&

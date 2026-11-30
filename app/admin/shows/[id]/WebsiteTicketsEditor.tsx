@@ -112,23 +112,6 @@ export default function WebsiteTicketsEditor({
     castDisplay.trim() ||
     (hasMarkus ? "MARKUS SCHELL" : "");
 
-  const meta = [
-
-    venueName,
-
-    venueCity,
-
-    timeLabel,
-
-    castLabel ? `MIT ${castLabel}` : "",
-
-  ]
-
-    .filter(Boolean)
-
-    .join(" · ");
-
-
   /*
 
    * ---------------------------------------------------------
@@ -478,121 +461,69 @@ export default function WebsiteTicketsEditor({
 
 
         <div
-
-          className={`
-
-            overflow-x-auto
-
-            rounded-2xl
-
-            p-3
-
-            ring-1
-
-            ring-black/5
-
-            ${
-
-              websiteVisible
-
-                ? "bg-[#d38fb3]"
-
-                : "bg-[#d38fb3] opacity-55"
-
-            }
-
-          `}
-
+          className={`overflow-x-auto border-y border-[#d7cbc4] px-3 py-2 ${
+            websiteVisible ? "bg-[#f5ebe5]" : "bg-[#f5ebe5] opacity-55"
+          }`}
         >
-
-
-          <div className="grid min-w-[680px] grid-cols-[106px_minmax(0,1fr)_154px] gap-[12px]">
-
-
+          <div className="grid min-w-[760px] grid-cols-[190px_minmax(0,1fr)_170px] items-center gap-5 py-3">
             {/* Datum */}
-
-
-            <div className="flex min-h-[64px] w-[106px] flex-col items-center justify-center rounded-l-[13px] border-2 border-[#b45989]/50 px-2 py-2 text-white">
-
-
-              <span className="text-[9px] font-medium uppercase tracking-[4px] opacity-80">
-
-                {date.weekday}
-
-              </span>
-
-
-              <span className="mt-1 text-[21px] font-normal leading-none tracking-[1.5px]">
-
+            <div className="text-[#3b5869]">
+              <div className="font-serif text-[42px] font-semibold leading-none tracking-[-0.04em]">
                 {date.dayMonth}
-
-              </span>
-
-
-              <span className="mt-[5px] text-[8px] tracking-[2.5px] opacity-65">
-
+              </div>
+              <div className="mt-2 pl-1 text-[12px] font-bold uppercase tracking-[0.28em] text-[#b74772]">
                 {date.year}
-
-              </span>
-
-
+              </div>
             </div>
 
-
-            {/* Show */}
-
-          <div className="flex min-h-[64px] min-w-0 flex-col justify-center bg-gradient-to-r from-[#c36a9a] via-[#b65387] to-[#c16b99] py-[8px] pl-[18px] pr-[18px] text-white">
-
-            <div className="flex min-w-0 items-center gap-3">
-              <div className="min-w-0 truncate text-[19px] font-normal uppercase leading-[1.05] tracking-[4px]">
-                {show.program || "PROGRAMM OFFEN"}
+            {/* Programm und Termin-Metadaten */}
+            <div className="min-w-0">
+              <div className="flex min-w-0 items-center gap-3">
+                <div className="min-w-0 truncate font-serif text-[34px] font-semibold leading-none tracking-[-0.035em] text-[#3b5869]">
+                  {show.program || "Programm offen"}
+                </div>
+                {effectiveBadge && (
+                  <span className="inline-flex shrink-0 -rotate-3 items-center whitespace-nowrap rounded-sm bg-[#b74772] px-2.5 py-1.5 text-[10px] font-black uppercase tracking-[0.12em] text-white">
+                    {effectiveBadge}
+                  </span>
+                )}
               </div>
+              <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] font-bold uppercase tracking-[0.12em]">
+                <span className="text-[#b74772]">
+                  {venueName || "Spielstätte offen"}
+                  {venueCity ? `, ${venueCity}` : ""}
+                </span>
+                {show.start_time && <span className="text-[#3b5869]">· {timeLabel}</span>}
+                {castLabel && <span className="text-[#6b8290]">· MIT {castLabel}</span>}
+              </div>
+            </div>
 
-              {effectiveBadge && (
-                <span className="inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-full bg-[#f3dce8] px-3 py-1.5 text-[9px] font-bold uppercase leading-none tracking-[1.2px] text-[#b45989]">
-                  {effectiveBadge}
+            {/* Ticket / Status */}
+            <div className="flex justify-end">
+              {actionIsStatus ? (
+                <span
+                  className={`inline-flex min-h-[44px] min-w-[150px] items-center justify-center whitespace-nowrap rounded-sm border-2 px-4 py-2 text-center text-[12px] font-black uppercase tracking-[0.12em] ${
+                    ticketStatus === "sold_out"
+                      ? "border-[#3b5869] bg-[#3b5869] text-white"
+                      : "border-[#b74772] bg-transparent text-[#b74772]"
+                  }`}
+                >
+                  {actionLabel} ↗
+                </span>
+              ) : (
+                <span
+                  className={`inline-flex min-h-[44px] min-w-[150px] items-center justify-center whitespace-nowrap rounded-sm border-2 px-4 py-2 text-center text-[12px] font-black uppercase tracking-[0.12em] ${
+                    ticketLink.trim()
+                      ? "border-[#3b5869] bg-[#3b5869] text-white"
+                      : "border-[#b74772] bg-transparent text-[#b74772]"
+                  }`}
+                >
+                  {actionLabel} ↗
                 </span>
               )}
             </div>
-
-            <div className="mt-[7px] truncate text-[10px] font-normal uppercase leading-[1.3] tracking-[2.5px]">
-              {meta || "SPIELSTÄTTE · ORT"}
-            </div>
-
           </div>
-
-
-          {/* Ticket / Status */}
-
-          <div className="flex min-h-[64px] items-center justify-center rounded-r-[13px] border-2 border-[#b45989]/50 px-3 text-center uppercase leading-tight text-white">
-
-            {actionIsStatus ? (
-              <span
-                className={`
-                  inline-flex min-h-[40px] min-w-[138px] -rotate-3
-                  items-center justify-center whitespace-nowrap rounded-lg
-                  px-3.5 py-2.5 text-[12px] font-extrabold leading-none
-                  tracking-[1.3px] shadow-md
-                  ${
-                    ticketStatus === "sold_out"
-                      ? "bg-[#b45989] text-white"
-                      : "bg-[#e9ddc7] text-[#1c1c1c]"
-                  }
-                `}
-              >
-                {actionLabel}
-              </span>
-            ) : (
-              <span className="text-[15px] font-normal tracking-[3px]">
-                {actionLabel}
-              </span>
-            )}
-
-          </div>
-
         </div>
-
-      </div>
 
     </div>
 

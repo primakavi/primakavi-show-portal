@@ -1,10 +1,18 @@
+import { loadShowPaymentTotals } from "@/app/lib/show-payments";
+import { berlinToday, showBilling } from "@/app/lib/show-closure";
 import { revalidatePath } from "next/cache";
 
+import { createClient } from "@/app/lib/supabase/server";
 import { supabaseAdmin } from "@/app/lib/supabaseAdmin";
 
 import AdminClient from "../AdminClient";
 
-export default async function ShowsPage() {
+export default async function ShowsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ resume?: string }>;
+}) {
+  const { resume } = await searchParams;
 
   const { data: shows, error } = await supabaseAdmin
 
@@ -47,6 +55,18 @@ export default async function ShowsPage() {
     internal_status,
 
     billing_status,
+    fee_model,
+    fee_base_amount,
+    invoice_sent,
+    invoice_amount,
+    tickets_sold,
+    ticket_sales_knowledge_status,
+    review_audience,
+    review_location,
+    review_organization,
+    review_effort,
+    review_tech,
+    play_again,
 
     contract_status,
 
@@ -178,7 +198,24 @@ export default async function ShowsPage() {
 
   }
 
-  const showsForList = (shows || []).map((show: any) => {
+  const today = berlinToday();
+  const pastIds = (shows ?? [])
+    .filter((show) => !["option", "abgesagt"].includes(show.internal_status) &&
+      ((show.show_date && show.show_date < today) || ["gespielt", "abgeschlossen"].includes(show.internal_status)))
+    .map((show) => show.id);
+  const [paidByShow, { data: economics, error: economicsError }] = await Promise.all([
+    loadShowPaymentTotals((shows ?? []).filter((show) => show.invoice_sent).map((show) => show.id)),
+    supabaseAdmin.schema("booking").from("show_economics").select("show_id").not("completed_at", "is", null),
+  ]);
+  if (economicsError) throw new Error(economicsError.message);
+  const completedEconomics = new Set((economics ?? []).map((row: { show_id: string }) => row.show_id));
+  const playedShows = new Set(pastIds);
+
+  const showsForList = (shows || []).map((show) => {
+    const billing = showBilling(show, paidByShow.get(show.id) ?? 0);
+    const ticketsReady = (show.ticket_sales_knowledge_status || (show.tickets_sold != null ? "known" : "open")) !== "open";
+    const rated = Boolean(show.review_audience && show.review_location && show.review_organization &&
+      show.review_effort && show.review_tech && show.play_again);
 
     const linkedVenue = show.venue_id
 
@@ -203,6 +240,9 @@ export default async function ShowsPage() {
     return {
 
       ...show,
+      billing_status: billing.exempt ? "nicht_relevant" : billing.payment ? "bezahlt" : "offen",
+      closure_complete: playedShows.has(show.id) && ticketsReady && rated && billing.payment && completedEconomics.has(show.id),
+      website_visible: show.website_visible && !(show.internal_status === "abgesagt" && show.show_date && show.show_date < today),
 
       linked_venue_name: linkedVenue?.name || null,
 
@@ -223,6 +263,7 @@ export default async function ShowsPage() {
     <AdminClient
 
       shows={showsForList}
+      resumeShowId={resume}
 
       createShowAction={createShowAction}
 
@@ -236,56 +277,47 @@ export default async function ShowsPage() {
 
 }
 
-async function createShowAction() {
-
+async function createShowAction(id: string) {
   "use server";
 
-  const token = createToken("", "");
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) {
+    return { error: "Die Anfrage konnte nicht zugeordnet werden. Bitte den Dialog neu öffnen." };
+  }
 
-  const { data, error } = await supabaseAdmin
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { error: "Bitte melde dich erneut an." };
+  const { data: profile } = await supabase.from("profiles").select("role").eq("id", user.id).maybeSingle();
+  if (!["admin", "sonja"].includes(profile?.role ?? "")) {
+    return { error: "Du hast keine Berechtigung, eine Show-Akte anzulegen." };
+  }
 
-    .schema("booking")
+  const shows = supabaseAdmin.schema("booking").from("shows");
+  const { data, error } = await shows.upsert({
+    id,
+    token: createToken("", ""),
+    artist: "Sonja Gründemann",
+    program: "Jetzt mal Tacheles",
+    internal_status: "neu",
+    billing_status: "offen",
+    contract_status: "offen",
+    markus_included: false,
+    checklist: {},
+  }, { onConflict: "id", ignoreDuplicates: true }).select("id").maybeSingle();
 
-    .from("shows")
-
-    .insert({
-
-      token,
-
-      artist: "Sonja Gründemann",
-
-      program: "Jetzt mal Tacheles",
-
-      internal_status: "neu",
-
-      billing_status: "offen",
-
-      contract_status: "offen",
-
-      markus_included: false,
-
-      checklist: {},
-
-    })
-
-    .select("id")
-
-    .single();
-
-  if (error || !data) {
-
-    throw new Error(
-
-      error?.message || "Show konnte nicht erstellt werden."
-
-    );
-
+  if (error) {
+    console.error("Show konnte nicht angelegt werden:", error);
+    return { error: "Die Show-Akte konnte nicht angelegt werden. Bitte erneut versuchen." };
+  }
+  if (!data) {
+    const existing = await shows.select("id").eq("id", id).maybeSingle();
+    if (existing.error || !existing.data) {
+      return { error: "Das Anlegen konnte nicht bestätigt werden. Bitte erneut versuchen." };
+    }
   }
 
   revalidateAll();
-
-  return { id: data.id };
-
+  return { id };
 }
 
 async function duplicateShowAction(formData: FormData): Promise<{ id: string }> {

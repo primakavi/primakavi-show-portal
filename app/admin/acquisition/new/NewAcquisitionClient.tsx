@@ -371,23 +371,11 @@ export default function NewAcquisitionClient({
   // RENDER
   // ============================================================
   return (
-    <main className="min-h-screen bg-[#fbf7ef] px-8 py-8 text-zinc-950">
-      <div className="mx-auto max-w-5xl space-y-5">
+    <main className="min-h-screen bg-[#fbf7ef] px-2 py-4 text-zinc-950 sm:px-4">
+      <div className="mx-auto max-w-7xl space-y-5">
         {/* HEADER */}
-        <header className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
-          <div>
-            <p className="text-xs font-black uppercase tracking-[0.18em] text-zinc-400">
-              primakavi · booking crm
-            </p>
-            <h1 className="mt-2 text-5xl font-black tracking-tight">
-              Neuer Vorgang
-            </h1>
-            <p className="mt-2 text-zinc-500">
-              Neue Akquise für eine
-              Location oder einen
-              Veranstalter anlegen.
-            </p>
-          </div>
+        <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-1 py-1">
+          <h1 className="text-3xl font-bold tracking-tight">Neue Akquise</h1>
           <Link
             href="/admin/acquisition"
             className="inline-flex items-center justify-center rounded-full border border-black/10 bg-white px-5 py-3 text-sm font-black text-zinc-700 shadow-sm transition hover:bg-[#f8f3e9]"
@@ -429,14 +417,17 @@ export default function NewAcquisitionClient({
           )}
           {/* TARGET */}
           <section className="rounded-[1.7rem] bg-white p-6 shadow-xl shadow-black/[0.04] ring-1 ring-black/5">
-            <div className="mb-5">
-              <p className="text-xs font-black uppercase tracking-[0.16em] text-zinc-400">
-                Ziel
-              </p>
-              <h2 className="mt-1 text-xl font-black">
-                Wen möchtest du
-                akquirieren?
-              </h2>
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-xl font-bold">Location oder Veranstalter auswählen</h2>
+              <Link
+                  href={{
+                    pathname: targetType === "venue" ? "/admin/locations/new" : "/admin/organizers/new",
+                    query: { returnTo: "acquisition", round: selectedRoundId || undefined },
+                  }}
+                  className="rounded-full border border-black/10 px-4 py-2 text-sm font-semibold hover:bg-[#f8f3e9]"
+                >
+                  {targetType === "venue" ? "+ Location anlegen" : "+ Veranstalter anlegen"}
+                </Link>
             </div>
             {/* TARGET TYPE */}
             <div className="mb-5 inline-flex rounded-full bg-[#fbf7ef] p-1 ring-1 ring-black/5">
@@ -517,7 +508,7 @@ export default function NewAcquisitionClient({
                         className="h-12 w-full rounded-xl bg-[#fbf7ef] pl-11 pr-4 text-sm font-semibold outline-none ring-1 ring-transparent transition focus:bg-white focus:ring-black/10"
                       />
                     </div>
-                    <div className="mt-3 overflow-hidden rounded-xl border border-black/5">
+                    <div className="mt-3 max-h-48 overflow-y-auto rounded-xl border border-black/5">
                       {filteredVenues.map(
                         (
                           venue
@@ -573,15 +564,6 @@ export default function NewAcquisitionClient({
                           </p>
                         </div>
                       )}
-                      <div className="border-t border-black/5 bg-[#fbf7ef] px-4 py-3">
-                        <Link
-                          href="/admin/locations/new?returnTo=acquisition"
-                          className="flex w-full items-center justify-center rounded-xl bg-lime-300 px-4 py-3 text-sm font-black text-zinc-950 transition hover:-translate-y-0.5"
-                        >
-                          \+ Neue Location
-                          anlegen
-                        </Link>
-                      </div>
                     </div>
                   </>
                 )}
@@ -665,7 +647,7 @@ export default function NewAcquisitionClient({
                         className="h-12 w-full rounded-xl bg-[#fbf7ef] pl-11 pr-4 text-sm font-semibold outline-none ring-1 ring-transparent transition focus:bg-white focus:ring-black/10"
                       />
                     </div>
-                    <div className="mt-3 overflow-hidden rounded-xl border border-black/5">
+                    <div className="mt-3 max-h-48 overflow-y-auto rounded-xl border border-black/5">
                       {filteredOrganizers.map(
                         (
                           organizer
@@ -724,16 +706,6 @@ export default function NewAcquisitionClient({
                           </p>
                         </div>
                       )}
-                      <div className="border-t border-black/5 bg-[#fbf7ef] px-4 py-3">
-                        <Link
-                          href="/admin/organizers/new"
-                          className="flex w-full items-center justify-center rounded-xl bg-lime-300 px-4 py-3 text-sm font-black text-zinc-950 transition hover:-translate-y-0.5"
-                        >
-                          \+ Neuen
-                          Veranstalter
-                          anlegen
-                        </Link>
-                      </div>
                     </div>
                   </>
                 )}
@@ -799,127 +771,32 @@ export default function NewAcquisitionClient({
               </>
             )}
           </section>
-          {/* AKQUISE-RUNDE */}
-          <section className="rounded-[1.7rem] bg-white p-6 shadow-xl shadow-black/[0.04] ring-1 ring-black/5">
-            <div className="mb-5">
-              <p className="text-xs font-black uppercase tracking-[0.16em] text-zinc-400">
-                Akquise-Runde
-              </p>
-              <h2 className="mt-1 text-xl font-black">
-                Zu welcher Runde gehört der Vorgang?
-              </h2>
-            </div>
-            <input type="hidden" name="round_id" value={selectedRoundId} />
-            {acquisitionRounds.length > 0 ? (
-              <select
-                value={selectedRoundId}
-                onChange={(e) => setSelectedRoundId(e.target.value)}
-                className="h-12 w-full rounded-xl bg-[#fbf7ef] px-4 text-sm font-bold outline-none ring-1 ring-transparent transition focus:bg-white focus:ring-black/10"
-              >
-                <option value="">Keine Runde / Einzelakquise</option>
-              {acquisitionRounds.map((round) => (
-                  <option key={round.id} value={round.id}>
-                    {round.name}
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <div className="rounded-xl bg-amber-50 px-4 py-3 text-sm font-bold text-amber-800">
-                Es gibt aktuell keine aktive Akquise-Runde.
-              </div>
-            )}
-          </section>
-          {/* OPTIONAL: MANUELLER KONTAKT, NICHT AUTOMATISCH BEIM ANLEGEN */}
-        <section className="rounded-[1.7rem] bg-white p-6 shadow-xl shadow-black/[0.04] ring-1 ring-black/5">
-          <label className="flex cursor-pointer items-start gap-3">
-            <input type="checkbox" name="record_initial_activity" value="yes" checked={recordInitialActivity} onChange={(e) => setRecordInitialActivity(e.target.checked)} className="mt-1 h-4 w-4 accent-lime-500" />
-            <span><span className="block text-sm font-black">Bereits erfolgten Kontakt manuell erfassen</span><span className="mt-1 block text-xs text-zinc-500">Nur aktivieren, wenn du tatsächlich schon telefoniert, geschrieben oder eine Rückmeldung erhalten hast. E-Mails aus dem CRM werden beim Versand automatisch dokumentiert.</span></span>
-          </label>
-        </section>
-        {recordInitialActivity && (
-        <>
-        {/* ERSTE AKTIVITÄT */}
-          <section className="rounded-[1.7rem] bg-white p-6 shadow-xl shadow-black/[0.04] ring-1 ring-black/5">
-            <div className="mb-5">
-              <p className="text-xs font-black uppercase tracking-[0.16em] text-zinc-400">
-                Aktivität
-              </p>
-              <h2 className="mt-1 text-xl font-black">
-                Was ist bereits passiert?
-              </h2>
-              <p className="mt-1 text-sm font-semibold text-zinc-400">
-                Nur dieser bereits erfolgte Kontakt wird im Akquise-Verlauf gespeichert.
-              </p>
-            </div>
-            <div className="grid gap-4 md:grid-cols-2">
-              <Field label="Datum">
-                <input
-                  type="date"
-                  name="activity_date"
-                  defaultValue={new Date().toISOString().slice(0, 10)}
-                  className="h-12 w-full rounded-xl bg-[#fbf7ef] px-4 text-sm font-bold outline-none"
-                />
-              </Field>
-              <Field label="Kontaktweg">
-                <select
-                  name="activity_channel"
-                  defaultValue="E-Mail"
-                  className="h-12 w-full rounded-xl bg-[#fbf7ef] px-4 text-sm font-bold outline-none"
-                >
-                  <option value="E-Mail">✉️ E-Mail gesendet</option>
-                  <option value="Telefon">☎️ Telefoniert</option>
-                  <option value="Kontaktformular">📝 Kontaktformular</option>
-                  <option value="Persönlich">🤝 Persönlich gesprochen</option>
-                  <option value="Instagram / Social Media">💬 Instagram / Social Media</option>
-                  <option value="Post / Päckchen">📦 Unterlagen / Päckchen verschickt</option>
-                  <option value="Sonstiges">Sonstiges</option>
-                </select>
-              </Field>
-              <div className="md:col-span-2">
-                <Field label="Betreff">
-                  <input
-                    type="text"
-                    name="activity_subject"
-                    defaultValue=""
-                    placeholder="z. B. Gastspielanfrage Sonja Gründemann – Spielzeit 2027/28"
-                    className="h-12 w-full rounded-xl bg-[#fbf7ef] px-4 text-sm font-semibold outline-none ring-1 ring-transparent transition focus:bg-white focus:ring-black/10"
-                  />
-                </Field>
-              </div>
-              <Field label="Was ist passiert?">
-                <textarea
-                  name="activity_note"
-                  rows={3}
-                  defaultValue=""
-                  placeholder="z. B. Sonja und mehrere Programme vorgestellt …"
-                  className="w-full resize-y rounded-xl bg-[#fbf7ef] px-4 py-3 text-sm font-semibold outline-none ring-1 ring-transparent transition focus:bg-white focus:ring-black/10"
-                />
-              </Field>
-              <Field label="Rückmeldung">
-                <textarea
-                  name="activity_response"
-                  rows={3}
-                  defaultValue=""
-                  placeholder="z. B. noch keine Rückmeldung / grundsätzliches Interesse …"
-                  className="w-full resize-y rounded-xl bg-[#fbf7ef] px-4 py-3 text-sm font-semibold outline-none ring-1 ring-transparent transition focus:bg-white focus:ring-black/10"
-                />
-              </Field>
-            </div>
-          </section>
-          </>
-        )}
         {/* VORGANG */}
           <section className="rounded-[1.7rem] bg-white p-6 shadow-xl shadow-black/[0.04] ring-1 ring-black/5">
-            <div className="mb-5">
-              <p className="text-xs font-black uppercase tracking-[0.16em] text-zinc-400">
-                Vorgang
-              </p>
-              <h2 className="mt-1 text-xl font-black">
-                Was ist der aktuelle
-                Stand?
-              </h2>
-            </div>
+            <h2 className="mb-4 text-xl font-bold">Vorgang und Wiedervorlage</h2>
             <div className="grid gap-4 md:grid-cols-2">
+              <Field label="Akquise-Runde (optional)">
+                <input type="hidden" name="round_id" value={selectedRoundId} />
+                {acquisitionRounds.length > 0 ? (
+                  <select
+                    aria-label="Akquise-Runde"
+                    value={selectedRoundId}
+                    onChange={(e) => setSelectedRoundId(e.target.value)}
+                    className="h-12 w-full rounded-xl bg-[#fbf7ef] px-4 text-sm font-bold outline-none ring-1 ring-transparent transition focus:bg-white focus:ring-black/10"
+                  >
+                    <option value="">Keine Runde / Einzelakquise</option>
+                  {acquisitionRounds.map((round) => (
+                      <option key={round.id} value={round.id}>
+                        {round.name}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <div className="rounded-xl bg-amber-50 px-4 py-3 text-sm font-bold text-amber-800">
+                    Es gibt aktuell keine aktive Akquise-Runde.
+                  </div>
+                )}
+              </Field>
               <Field label="Programm">
                 <select
                   name="program"
@@ -1021,8 +898,92 @@ export default function NewAcquisitionClient({
               </div>
             </div>
           </section>
+          {/* OPTIONAL: MANUELLER KONTAKT, NICHT AUTOMATISCH BEIM ANLEGEN */}
+        <section className="rounded-[1.7rem] bg-white p-6 shadow-xl shadow-black/[0.04] ring-1 ring-black/5">
+          <label className="flex cursor-pointer items-start gap-3">
+            <input type="checkbox" name="record_initial_activity" value="yes" checked={recordInitialActivity} onChange={(e) => setRecordInitialActivity(e.target.checked)} className="mt-1 h-4 w-4 accent-lime-500" />
+            <span><span className="block text-sm font-black">Bereits erfolgten Kontakt manuell erfassen</span><span className="mt-1 block text-xs text-zinc-500">Nur aktivieren, wenn du tatsächlich schon telefoniert, geschrieben oder eine Rückmeldung erhalten hast. E-Mails aus dem CRM werden beim Versand automatisch dokumentiert.</span></span>
+          </label>
+        </section>
+        {recordInitialActivity && (
+        <>
+        {/* ERSTE AKTIVITÄT */}
+          <section className="rounded-[1.7rem] bg-white p-6 shadow-xl shadow-black/[0.04] ring-1 ring-black/5">
+            <div className="mb-5">
+              <p className="text-xs font-black uppercase tracking-[0.16em] text-zinc-400">
+                Aktivität
+              </p>
+              <h2 className="mt-1 text-xl font-black">
+                Was ist bereits passiert?
+              </h2>
+              <p className="mt-1 text-sm font-semibold text-zinc-400">
+                Nur dieser bereits erfolgte Kontakt wird im Akquise-Verlauf gespeichert.
+              </p>
+            </div>
+            <div className="grid gap-4 md:grid-cols-2">
+              <Field label="Datum">
+                <input
+                  type="date"
+                  name="activity_date"
+                  defaultValue={new Date().toISOString().slice(0, 10)}
+                  className="h-12 w-full rounded-xl bg-[#fbf7ef] px-4 text-sm font-bold outline-none"
+                />
+              </Field>
+              <Field label="Kontaktweg">
+                <select
+                  name="activity_channel"
+                  defaultValue="E-Mail"
+                  className="h-12 w-full rounded-xl bg-[#fbf7ef] px-4 text-sm font-bold outline-none"
+                >
+                  <option value="E-Mail">✉️ E-Mail gesendet</option>
+                  <option value="Telefon">☎️ Telefoniert</option>
+                  <option value="Kontaktformular">📝 Kontaktformular</option>
+                  <option value="Persönlich">🤝 Persönlich gesprochen</option>
+                  <option value="Instagram / Social Media">💬 Instagram / Social Media</option>
+                  <option value="Post / Päckchen">📦 Unterlagen / Päckchen verschickt</option>
+                  <option value="Sonstiges">Sonstiges</option>
+                </select>
+              </Field>
+              <div className="md:col-span-2">
+                <Field label="Betreff">
+                  <input
+                    type="text"
+                    name="activity_subject"
+                    defaultValue=""
+                    placeholder="z. B. Gastspielanfrage Sonja Gründemann – Spielzeit 2027/28"
+                    className="h-12 w-full rounded-xl bg-[#fbf7ef] px-4 text-sm font-semibold outline-none ring-1 ring-transparent transition focus:bg-white focus:ring-black/10"
+                  />
+                </Field>
+              </div>
+              <Field label="Was ist passiert?">
+                <textarea
+                  name="activity_note"
+                  rows={3}
+                  defaultValue=""
+                  placeholder="z. B. Sonja und mehrere Programme vorgestellt …"
+                  className="w-full resize-y rounded-xl bg-[#fbf7ef] px-4 py-3 text-sm font-semibold outline-none ring-1 ring-transparent transition focus:bg-white focus:ring-black/10"
+                />
+              </Field>
+              <Field label="Rückmeldung">
+                <textarea
+                  name="activity_response"
+                  rows={3}
+                  defaultValue=""
+                  placeholder="z. B. noch keine Rückmeldung / grundsätzliches Interesse …"
+                  className="w-full resize-y rounded-xl bg-[#fbf7ef] px-4 py-3 text-sm font-semibold outline-none ring-1 ring-transparent transition focus:bg-white focus:ring-black/10"
+                />
+              </Field>
+            </div>
+          </section>
+          </>
+        )}
           {/* SAVE */}
-          <div className="sticky bottom-5 z-10 flex justify-end">
+          <div className="sticky bottom-5 z-10 flex flex-wrap items-center justify-end gap-3">
+            {!hasTarget && (
+              <p className="rounded-lg bg-white px-3 py-2 text-sm text-zinc-600">
+                Wähle zuerst eine Location oder einen Veranstalter.
+              </p>
+            )}
             <button
               type="submit"
               disabled={!hasTarget}

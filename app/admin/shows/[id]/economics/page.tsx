@@ -164,13 +164,16 @@ async function completeEconomicsAction(formData: FormData) {
   const showId = String(formData.get("show_id") || "");
   if (!showId) return;
 
-  const { error } = await supabaseAdmin
+  const { data, error } = await supabaseAdmin
     .schema("booking")
     .from("show_economics")
     .update({ completed_at: new Date().toISOString() })
-    .eq("show_id", showId);
+    .eq("show_id", showId)
+    .select("show_id")
+    .maybeSingle();
 
   if (error) throw new Error(error.message);
+  if (!data) throw new Error("Bitte zuerst die Wirtschaftlichkeit speichern.");
 
   revalidatePath(`/admin/shows/${showId}/economics`);
   revalidatePath(`/admin/shows/${showId}`);

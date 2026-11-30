@@ -945,7 +945,7 @@ export default async function AnalyticsPage({
                 <form action={addFixedCost} className="mt-7 grid gap-3 rounded-2xl bg-[#f0eedf] p-4 md:grid-cols-2 xl:grid-cols-[1.4fr_1fr_.7fr_.65fr_.55fr_.8fr_.8fr_auto]">
                   <Input name="name" placeholder="z. B. Website" required />
                   <select name="category" className={inputClass} defaultValue="Software & Tools">
-                    {['Software & Tools','Website & Hosting','Versicherungen','Marketing','Agentur / Verwaltung','Proberaum / Studio','Sonstiges'].map((v) => <option key={v}>{v}</option>)}
+                    {['Software & Tools','Website & Hosting','Versicherungen','Marketing','Agentur / Verwaltung','Assistenz','Proberaum / Studio','Sonstiges'].map((v) => <option key={v}>{v}</option>)}
                   </select>
                   <Input name="amount" placeholder="Betrag" inputMode="decimal" required />
                   <select name="amount_type" className={inputClass} defaultValue="net">
@@ -986,7 +986,7 @@ export default async function AnalyticsPage({
                     <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-[1.35fr_1fr_.7fr_.65fr_.55fr_.8fr_.8fr]">
                       <Input name="name" defaultValue={editingFixedCost.name} placeholder="Bezeichnung" required />
                       <select name="category" className={inputClass} defaultValue={editingFixedCost.category || "Sonstiges"}>
-                        {['Software & Tools','Website & Hosting','Versicherungen','Marketing','Agentur / Verwaltung','Proberaum / Studio','Sonstiges'].map((v) => <option key={v}>{v}</option>)}
+                        {['Software & Tools','Website & Hosting','Versicherungen','Marketing','Agentur / Verwaltung','Assistenz','Proberaum / Studio','Sonstiges'].map((v) => <option key={v}>{v}</option>)}
                       </select>
                       <Input
                         name="amount"
