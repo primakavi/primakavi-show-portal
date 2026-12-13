@@ -175,7 +175,7 @@ const STATUS_OPTIONS = [
 
   "Neu", "Vorqualifiziert", "Insta", "Kontaktiert", "Follow-up 1",
 
-  "Follow-up 2", "Follow-up 3+", "Rückmeldung", "Interesse", "Verhandlung", "Gebucht 🎉", "Abgesagt",
+  "Follow-up 2", "Follow-up 3+", "Rückmeldung", "Interesse", "Verhandlung", "Gebucht 🎉", "Abgesagt", "Keine Rückmeldung",
 
 ];
 
@@ -563,7 +563,8 @@ export default function AcquisitionDetailClient({
 
   const isBooked = Boolean(linkedShowId || acquisition.converted_to_show || acquisition.status === "Gebucht 🎉");
   const isRejected = acquisition.status === "Abgesagt";
-  const isClosed = isBooked || isRejected || isArchived;
+  const isNoResponse = acquisition.status === "Keine Rückmeldung";
+  const isClosed = isBooked || isRejected || isNoResponse || isArchived;
   const handoffTime = latestSonjaHandoff ? Date.parse(latestSonjaHandoff.sent_at || latestSonjaHandoff.created_at) : 0;
   const laterMail = timelineEmails.some(mail =>
     isFollowUpContactEmail(mail) && Date.parse(mail.sent_at || mail.received_at || mail.created_at) > handoffTime
@@ -571,7 +572,7 @@ export default function AcquisitionDetailClient({
   const waitingForSonja = Boolean(latestSonjaHandoff && !isClosed && !laterMail);
   const latestContactMail = timelineEmails.filter(isFollowUpContactEmail).slice().sort((a, b) => Date.parse(b.sent_at || b.received_at || b.created_at) - Date.parse(a.sent_at || a.received_at || a.created_at))[0];
   const hasResponse = latestContactMail ? latestContactMail.direction === "incoming" : ["Rückmeldung", "Antwort", "Interesse", "Verhandlung"].includes(acquisition.status || "");
-  const nextActionTitle = isBooked ? "Erfolgreich abgeschlossen" : isRejected ? "Abgeschlossen · Absage" : isArchived ? "Akquise abgeschlossen" : nextTask ? nextTask.title : waitingForSonja ? "Auf Sonjas Rückmeldung warten" : hasResponse ? "Rückmeldung bearbeiten" : acquisition.next_step || "Noch keine Aufgabe";
+  const nextActionTitle = isBooked ? "Erfolgreich abgeschlossen" : isRejected ? "Abgeschlossen · Absage" : isNoResponse ? "Abgeschlossen · Keine Rückmeldung" : isArchived ? "Akquise abgeschlossen" : nextTask ? nextTask.title : waitingForSonja ? "Auf Sonjas Rückmeldung warten" : hasResponse ? "Rückmeldung bearbeiten" : acquisition.next_step || "Noch keine Aufgabe";
   const nextActionDetail = isClosed ? "" : nextTask ? (nextTask.due_at ? `Fällig ${new Date(nextTask.due_at).toLocaleDateString("de-DE")}` : "Ohne Fälligkeit") : waitingForSonja && latestSonjaHandoff ? `Übergeben am ${formatDate((latestSonjaHandoff.sent_at || latestSonjaHandoff.created_at).slice(0, 10))}` : hasResponse ? "Veranstalter hat bereits geantwortet." : acquisition.next_follow_up_at ? `Follow-up ${formatDate(acquisition.next_follow_up_at)}` : "Wiedervorlage offen";
 
   const title = organizer?.name || venue?.name || "Akquise";
@@ -693,6 +694,7 @@ export default function AcquisitionDetailClient({
             const closedWon = pipelineStatus === "Gebucht 🎉";
 
             const closedLost = pipelineStatus === "Abgesagt";
+            const closedNoResponse = pipelineStatus === "Keine Rückmeldung";
 
             const currentIndex = steps.indexOf(normalized);
 
@@ -704,9 +706,9 @@ export default function AcquisitionDetailClient({
 
                   {steps.map((step, index) => {
 
-                    const active = !closedWon && !closedLost && currentIndex >= index;
+                    const active = !closedWon && !closedLost && !closedNoResponse && currentIndex >= index;
 
-                    const current = !closedWon && !closedLost && currentIndex === index;
+                    const current = !closedWon && !closedLost && !closedNoResponse && currentIndex === index;
 
                     return <div key={step} className={`rounded-xl border px-3 py-3 text-center text-xs font-black ${current ? "border-lime-300 bg-lime-300 text-zinc-950" : active ? "border-lime-200 bg-lime-50 text-zinc-700" : "border-black/5 bg-zinc-50 text-zinc-400"}`}>{index + 1} {step}</div>;
 
@@ -714,11 +716,11 @@ export default function AcquisitionDetailClient({
 
                 </div>
 
-                {(closedWon || closedLost) && (
+                {(closedWon || closedLost || closedNoResponse) && (
 
-                  <div className={`mt-3 rounded-xl border px-4 py-3 text-sm font-black ${closedWon ? "border-green-200 bg-green-50 text-green-800" : "border-red-200 bg-red-50 text-red-800"}`}>
+                  <div className={`mt-3 rounded-xl border px-4 py-3 text-sm font-black ${closedWon ? "border-green-200 bg-green-50 text-green-800" : closedNoResponse ? "border-zinc-200 bg-zinc-100 text-zinc-600" : "border-red-200 bg-red-50 text-red-800"}`}>
 
-                    {closedWon ? "✓ Erfolgreich abgeschlossen · Gebucht" : "✕ Abgeschlossen · Abgesagt"}
+                    {closedWon ? "✓ Erfolgreich abgeschlossen · Gebucht" : closedNoResponse ? "Abgeschlossen · Keine Rückmeldung" : "✕ Abgeschlossen · Abgesagt"}
 
                     {closedLost && rejectionReason && <p className="mt-1 text-xs font-semibold">Grund: {rejectionReason}</p>}
 
