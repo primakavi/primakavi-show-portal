@@ -1354,7 +1354,7 @@ export default function AcquisitionClient({
                         {/* FOLLOW-UP */}
 
                         <td className="px-5 py-3">
-                          {item.next_follow_up_at ? (
+                          {!item.archived_at && !isCompletedStatus(item.status) && item.next_follow_up_at ? (
                             <FollowUpBadge
                               date={
                                 item.next_follow_up_at
@@ -3031,6 +3031,10 @@ function StatusBadge({
   ) {
     className =
       "bg-red-100 text-red-700";
+  }
+
+  if (normalized === "keine rückmeldung") {
+    className = "bg-zinc-100 text-zinc-600";
   }
 
   return (

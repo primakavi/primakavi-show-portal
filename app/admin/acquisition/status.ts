@@ -1,12 +1,13 @@
 export function isCompletedStatus(status?: string | null) {
-  const value = String(status || "").toLowerCase();
+  const value = String(status || "").trim().toLowerCase();
 
   return (
     value.includes("abgesagt") ||
     value.includes("gebucht") ||
     value.includes("abgeschlossen") ||
     value.includes("archiviert") ||
-    value.includes("archiv")
+    value.includes("archiv") ||
+    value === "keine rückmeldung"
   );
 }
 

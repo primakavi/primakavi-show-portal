@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import { supabaseAdmin } from "@/app/lib/supabaseAdmin";
 import AcquisitionClient from "./AcquisitionClient";
 import FollowUpList from "./FollowUpList";
-import { isFollowUpContactEmail } from "./status";
+import { isCompletedStatus, isFollowUpContactEmail } from "./status";
 
 export default async function AcquisitionPage({
   initialRoundId = "",
@@ -1009,11 +1009,11 @@ export default async function AcquisitionPage({
       competition: competitionByAcquisition.get(item.id) ?? null,
       // Use the calculated open reminder instead of the stale summary column.
 
-      next_follow_up_at: effectiveFollowUpByAcquisition.has(item.id)
-
-        ? effectiveFollowUpByAcquisition.get(item.id) ?? null
-
-        : item.next_follow_up_at,
+      next_follow_up_at: item.archived_at || item.converted_to_show || isCompletedStatus(item.status)
+        ? null
+        : effectiveFollowUpByAcquisition.has(item.id)
+          ? effectiveFollowUpByAcquisition.get(item.id) ?? null
+          : item.next_follow_up_at,
       venue: venue ? [venue] : [],
       organizer: organizer ? [organizer] : [],
       organizer_venues: organizerVenues,
@@ -1022,7 +1022,7 @@ export default async function AcquisitionPage({
   if (followUpsOnly) {
     return (
       <FollowUpList
-        acquisition={acquisition}
+        acquisition={acquisition.filter(item => !item.archived_at && !item.converted_to_show && !isCompletedStatus(item.status))}
         hasHistoryError={Boolean(followUpActivityError || followUpEmailError || followUpTaskError)}
       />
     );
