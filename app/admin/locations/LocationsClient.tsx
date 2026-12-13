@@ -1236,7 +1236,7 @@ export default function LocationsClient({
 
             >
 
-              \+ Neue Location
+              + Neue Location
 
             </Link>
 

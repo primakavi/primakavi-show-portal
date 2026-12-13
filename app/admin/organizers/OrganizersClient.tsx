@@ -794,7 +794,7 @@ export default function OrganizersClient({
 
         >
 
-          \+ Neuer Veranstalter
+          + Neuer Veranstalter
 
         </Link>
 

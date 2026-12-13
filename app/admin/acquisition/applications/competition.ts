@@ -1,6 +1,10 @@
 export const competitionStatuses = {
   offen: "Offen",
+  pruefung: "Prüfen",
+  bewerbung_vorbereiten: "Bewerbung vorbereiten",
   beworben: "Beworben",
+  rueckmeldung: "Rückmeldung ausstehend",
+  rueckmeldung_eingegangen: "Rückmeldung eingegangen",
   zusage: "Zusage",
   absage: "Absage",
   zurueckgezogen: "Zurückgezogen",
@@ -20,6 +24,8 @@ export type Competition = {
   notes: string | null;
   prize_money: string | null;
   possible_dates: string | null;
+  submitted_at?: string | null;
+  response_at?: string | null;
   organizer_id: string | null;
   venue_id: string | null;
 };

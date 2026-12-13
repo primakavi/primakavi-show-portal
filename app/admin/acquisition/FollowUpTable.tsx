@@ -53,7 +53,7 @@ export default function FollowUpTable({ reminders, today }: { reminders: Reminde
               {visible.map(item => {
                 const [year, month, day] = item.date.split("-");
                 return (
-                  <tr key={item.href} className="relative border-t border-black/5 transition hover:bg-[#f8f3e9] focus-within:bg-[#f8f3e9]">
+                  <tr key={item.href} className={`relative border-t border-black/5 transition focus-within:brightness-95 ${item.date < today ? "bg-red-50 hover:bg-red-100" : item.date === today ? "bg-orange-50 hover:bg-orange-100" : "hover:bg-[#f8f3e9]"}`}>
                     <td className="w-36 whitespace-nowrap px-5 py-2.5">
                       <time className="font-semibold tabular-nums" dateTime={item.date}>{day}.{month}.{year}</time>
                     </td>

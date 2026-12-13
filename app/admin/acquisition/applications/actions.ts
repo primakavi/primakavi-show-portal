@@ -67,6 +67,8 @@ export async function saveCompetition(_: string, formData: FormData) {
     notes: value("notes") || null,
     prize_money: value("prize_money") || null,
     possible_dates: value("possible_dates") || null,
+    submitted_at: value("submitted_at") || null,
+    response_at: value("response_at") || null,
     organizer_id: organizerId || null,
     venue_id: venueId || null,
   };
@@ -78,6 +80,32 @@ export async function saveCompetition(_: string, formData: FormData) {
   if (error || !data) {
     console.error("Wettbewerb speichern:", error);
     return "Die Bewerbung konnte nicht gespeichert werden.";
+  }
+  const file = formData.get("application_file");
+  if (file instanceof File && file.size > 0) {
+    if (file.size > 10 * 1024 * 1024) return "Die Datei darf maximal 10 MB groß sein.";
+    const safeName = file.name.replace(/[^a-zA-Z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "bewerbungsunterlage";
+    const storagePath = `competitions/${data.id}/${Date.now()}-${safeName}`;
+    const bytes = await file.arrayBuffer();
+    const { error: uploadError } = await supabaseAdmin.storage.from("booking-artist-files").upload(storagePath, bytes, {
+      contentType: file.type || "application/octet-stream",
+      upsert: false,
+    });
+    if (uploadError) {
+      console.error("Wettbewerbsdatei hochladen:", uploadError);
+      return "Der Wettbewerb wurde gespeichert, aber die Datei konnte nicht hochgeladen werden.";
+    }
+    const { error: fileError } = await supabaseAdmin.from("competition_files").insert({
+      competition_id: data.id,
+      file_name: file.name,
+      storage_path: storagePath,
+      file_size: file.size,
+      mime_type: file.type || "application/octet-stream",
+    });
+    if (fileError) {
+      console.error("Wettbewerbsdatei speichern:", fileError);
+      return "Der Wettbewerb wurde gespeichert, aber die Datei konnte nicht verknüpft werden.";
+    }
   }
   revalidatePath(applicationsPath);
   revalidatePath("/admin/acquisition/follow-ups");

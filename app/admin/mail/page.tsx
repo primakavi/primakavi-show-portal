@@ -10,16 +10,17 @@ const norm = (v: string | null | undefined) => (v ?? "").trim().toLowerCase();
 
 export default async function MailCenterPage() {
   try { await requireBookingMailAdmin(); } catch { redirect("/admin"); }
-  const [mailR, acquisitionR, organizerR, contactR, organizerContactR, venueR, showR] = await Promise.all([
-    supabaseAdmin.from("crm_emails").select("id,acquisition_id,show_id,venue_id,organizer_id,inbox_state,direction,status,from_email,to_emails,subject,body_text,received_at,sent_at,created_at").neq("inbox_state", "deleted").order("created_at", { ascending: false }).limit(500),
+  const [mailR, acquisitionR, organizerR, contactR, organizerContactR, venueR, competitionR, showR] = await Promise.all([
+    supabaseAdmin.from("crm_emails").select("id,acquisition_id,competition_id,show_id,venue_id,organizer_id,inbox_state,direction,status,from_email,to_emails,subject,body_text,received_at,sent_at,created_at").neq("inbox_state", "deleted").order("created_at", { ascending: false }).limit(500),
     supabaseAdmin.from("acquisition").select("id,organizer_id,venue_id,primary_contact_id,program,status,archived_at").limit(2000),
     supabaseAdmin.from("organizers").select("id,name,email,city").limit(3000),
     supabaseAdmin.from("contacts").select("id,venue_id,organizer_id,email").limit(4000),
     supabaseAdmin.from("organizer_contacts").select("id,organizer_id,email").limit(4000),
     supabaseAdmin.from("venues").select("id,name,city,organizer_id").limit(3000),
+    supabaseAdmin.from("competition_applications").select("id,name,edition,status").order("deadline", { nullsFirst: false }).limit(3000),
     supabaseAdmin.schema("booking").from("shows").select("id,show_date,venue,city,program,venue_id,contact_email").order("show_date", { ascending: false }).limit(1500),
   ]);
-  const results = [mailR, acquisitionR, organizerR, contactR, organizerContactR, venueR, showR];
+  const results = [mailR, acquisitionR, organizerR, contactR, organizerContactR, venueR, showR, competitionR];
   if (results.some(r => r.error)) {
     console.error("Mail center load failed", results.map(r => r.error?.message));
     return <main style={{ padding: 32 }}>Mail-Zentrale konnte nicht geladen werden. Bitte Server-Logs prüfen.</main>;
@@ -46,6 +47,7 @@ export default async function MailCenterPage() {
   }));
   const venueOptions = venues.map(v => ({ id: v.id, title: v.name || "Location ohne Namen", detail: [v.city, v.organizer_id ? orgById.get(v.organizer_id)?.name : null].filter(Boolean).join(" · ") }));
   const organizerOptions = organizers.map(o => ({ id: o.id, title: o.name || "Veranstalter ohne Namen", detail: [o.city, o.email].filter(Boolean).join(" · ") }));
+  const competitionOptions = (competitionR.data ?? []).map(c => ({ id: c.id, title: `${c.name} · ${c.edition}`, detail: c.status }));
 
   const organizerEmails = new Map<string, Set<string>>();
   for (const o of organizers) {
@@ -66,7 +68,7 @@ export default async function MailCenterPage() {
   }
   const suggestions: Record<string, Suggestion[]> = {};
   for (const mail of mailR.data ?? []) {
-    if (mail.direction !== "incoming" || mail.acquisition_id || mail.inbox_state !== "open") continue;
+    if (mail.direction !== "incoming" || mail.acquisition_id || mail.competition_id || mail.inbox_state !== "open") continue;
     const email = norm(mail.from_email); if (!email) continue;
     const matchingContacts = contactsByEmail.get(email) ?? [];
     const matchingOrganizerContacts = organizerContactsByEmail.get(email) ?? new Set<string>();
@@ -83,5 +85,5 @@ export default async function MailCenterPage() {
     }
     suggestions[mail.id] = [...matches.entries()].map(([acquisitionId, source]) => ({ acquisitionId, source }));
   }
-  return <MailCenterClient initialMails={mailR.data ?? []} acquisitions={acquisitions} shows={shows} venues={venueOptions} organizers={organizerOptions} suggestions={suggestions} />;
+  return <MailCenterClient initialMails={mailR.data ?? []} acquisitions={acquisitions} competitions={competitionOptions} shows={shows} venues={venueOptions} organizers={organizerOptions} suggestions={suggestions} />;
 }

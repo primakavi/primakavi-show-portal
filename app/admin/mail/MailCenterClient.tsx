@@ -9,7 +9,7 @@ const SONJA_FORWARD_TEXT = "Moin Sonja,\n\nhier gibt's Interesse! 😊\n\nLiebe 
 
 type Mail = {
 
-  id: string; acquisition_id: string | null; show_id: string | null; venue_id: string | null;
+  id: string; acquisition_id: string | null; competition_id: string | null; show_id: string | null; venue_id: string | null;
 
   organizer_id: string | null; inbox_state: string; direction: string; status: string;
 
@@ -23,9 +23,9 @@ type Option = { id: string; title: string; detail: string; archived?: boolean };
 
 type Suggestion = { acquisitionId: string; source: "Ansprechpartner" | "Veranstalterkontakt" | "Veranstalter" };
 
-type TargetType = "acquisition" | "show" | "venue" | "organizer";
+type TargetType = "acquisition" | "competition" | "show" | "venue" | "organizer";
 
-type Props = { initialMails: Mail[]; acquisitions: Option[]; shows: Option[]; venues: Option[]; organizers: Option[]; suggestions: Record<string, Suggestion[]> };
+type Props = { initialMails: Mail[]; acquisitions: Option[]; competitions: Option[]; shows: Option[]; venues: Option[]; organizers: Option[]; suggestions: Record<string, Suggestion[]> };
 
 const dateLabel = (mail: Mail) => new Intl.DateTimeFormat("de-DE", {
 
@@ -39,7 +39,7 @@ const shortDateLabel = (mail: Mail) => new Intl.DateTimeFormat("de-DE", {
 
 }).format(new Date(mail.received_at || mail.sent_at || mail.created_at));
 
-export default function MailCenterClient({ initialMails, acquisitions, shows, venues, organizers, suggestions }: Props) {
+export default function MailCenterClient({ initialMails, acquisitions, competitions, shows, venues, organizers, suggestions }: Props) {
 
   const router = useRouter();
 
@@ -109,7 +109,7 @@ export default function MailCenterClient({ initialMails, acquisitions, shows, ve
 
       filter === "done" ? m.direction === "incoming" && m.inbox_state === "done" :
 
-      m.direction === "incoming" && m.inbox_state === "open" && !m.acquisition_id && !m.show_id && !m.venue_id && !m.organizer_id;
+      m.direction === "incoming" && m.inbox_state === "open" && !m.acquisition_id && !m.competition_id && !m.show_id && !m.venue_id && !m.organizer_id;
 
     return matches && `${m.subject ?? ""} ${m.from_email} ${m.body_text ?? ""}`.toLowerCase().includes(search.trim().toLowerCase());
 
@@ -123,7 +123,7 @@ export default function MailCenterClient({ initialMails, acquisitions, shows, ve
 
   const selected = visible.find(m => m.id === selectedId) ?? visible[0];
 
-  const options = targetType === "acquisition" ? acquisitions : targetType === "show" ? shows : targetType === "venue" ? venues : organizers;
+  const options = targetType === "acquisition" ? acquisitions : targetType === "competition" ? competitions : targetType === "show" ? shows : targetType === "venue" ? venues : organizers;
 
   const suggestedIds = new Set((selected ? suggestions[selected.id] ?? [] : []).map(s => s.acquisitionId));
 
@@ -139,6 +139,7 @@ export default function MailCenterClient({ initialMails, acquisitions, shows, ve
 
     selected.acquisition_id ? { type: "Akquise", id: selected.acquisition_id, href: `/admin/acquisition/${selected.acquisition_id}`, option: acquisitions.find(o => o.id === selected.acquisition_id) } :
 
+    selected.competition_id ? { type: "Wettbewerb", id: selected.competition_id, href: `/admin/acquisition/applications?edit=${selected.competition_id}`, option: competitions.find(o => o.id === selected.competition_id) } :
     selected.show_id ? { type: "Show", id: selected.show_id, href: `/admin/shows/${selected.show_id}`, option: shows.find(o => o.id === selected.show_id) } :
 
     selected.venue_id ? { type: "Location", id: selected.venue_id, href: `/admin/locations/${selected.venue_id}`, option: venues.find(o => o.id === selected.venue_id) } :
@@ -222,7 +223,7 @@ export default function MailCenterClient({ initialMails, acquisitions, shows, ve
 
   const tabs = [
 
-    { key: "inbox" as const, label: "Posteingang", icon: "📥", count: initialMails.filter(m => m.direction === "incoming" && m.inbox_state === "open" && !m.acquisition_id && !m.show_id && !m.venue_id && !m.organizer_id).length },
+    { key: "inbox" as const, label: "Posteingang", icon: "📥", count: initialMails.filter(m => m.direction === "incoming" && m.inbox_state === "open" && !m.acquisition_id && !m.competition_id && !m.show_id && !m.venue_id && !m.organizer_id).length },
 
     { key: "done" as const, label: "Erledigt", icon: "✓", count: initialMails.filter(m => m.direction === "incoming" && m.inbox_state === "done").length },
 
@@ -330,7 +331,7 @@ export default function MailCenterClient({ initialMails, acquisitions, shows, ve
 
               <div className="mb-4"><h3 className="text-lg font-black">Nachricht zuordnen</h3><p className="mt-1 text-xs font-medium text-zinc-500">Wähle den passenden CRM-Vorgang aus.</p></div>
 
-              <div className="mb-4 flex flex-wrap gap-2">{([ ["acquisition", "Akquise"], ["show", "Show"], ["venue", "Location"], ["organizer", "Veranstalter"] ] as const).map(([key,label]) => <button key={key} type="button" onClick={() => { setTargetType(key); setTargetId(""); setTargetSearch(""); }} className={`rounded-full px-4 py-2 text-xs font-black transition ${targetType === key ? "bg-zinc-950 text-white" : "border border-black/10 bg-white text-zinc-600 hover:bg-zinc-50"}`}>{label}</button>)}</div>
+              <div className="mb-4 flex flex-wrap gap-2">{([ ["acquisition", "Akquise"], ["competition", "Wettbewerb"], ["show", "Show"], ["venue", "Location"], ["organizer", "Veranstalter"] ] as const).map(([key,label]) => <button key={key} type="button" onClick={() => { setTargetType(key); setTargetId(""); setTargetSearch(""); }} className={`rounded-full px-4 py-2 text-xs font-black transition ${targetType === key ? "bg-zinc-950 text-white" : "border border-black/10 bg-white text-zinc-600 hover:bg-zinc-50"}`}>{label}</button>)}</div>
 
               <input aria-label="Zuordnungsziel suchen" value={targetSearch} onChange={e => setTargetSearch(e.target.value)} placeholder="Name, Stadt, Programm oder Datum suchen …" className="mb-3 w-full rounded-xl border border-black/5 bg-white px-4 py-3 text-sm font-semibold outline-none focus:ring-2 focus:ring-lime-300" />
 

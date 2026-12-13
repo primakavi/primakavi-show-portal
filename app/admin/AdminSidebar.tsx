@@ -4,7 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
-import { BarChart3, ChevronDown, Clapperboard, Clock, ContactRound, LayoutDashboard, List, Mail, MapPin, Piano, Target, Trophy, UsersRound } from "lucide-react";
+import { BarChart3, Building2, CalendarDays, ChevronDown, Clapperboard, Clock, ContactRound, LayoutDashboard, List, Mail, Map, MapPin, Piano, Target, Trophy, UsersRound } from "lucide-react";
 
 type NavItem = { href: string; label: string; icon?: ReactNode; active?: (path: string) => boolean };
 type GroupId = "acquisition" | "contacts" | "shows" | "crew";
@@ -17,14 +17,15 @@ const groups: { id: GroupId; title: string; icon: ReactNode; items: NavItem[] }[
     { href: "/admin/locations/discover", label: "Locations entdecken", icon: <MapPin size={15} className="shrink-0" aria-hidden="true" />, active: p => p.startsWith("/admin/locations/discover") },
     { href: "/admin/acquisition/applications", label: "Wettbewerbe", icon: <Trophy size={15} className="shrink-0" aria-hidden="true" /> },
   ] },
-  { id: "contacts", title: "Kontakte", icon: <ContactRound size={21} />, items: [
-    { href: "/admin/locations", label: "Locations", active: p => p === "/admin/locations" || (p.startsWith("/admin/locations/") && !p.startsWith("/admin/locations/discover")) },
-    { href: "/admin/organizers", label: "Veranstalter", active: p => p.startsWith("/admin/organizers") },
+{ id: "contacts", title: "Kontakte", icon: <ContactRound size={21} />, items: [
+    { href: "/admin/locations", label: "Locations", icon: <MapPin size={15} className="shrink-0" aria-hidden="true" />, active: p => p === "/admin/locations" || (p.startsWith("/admin/locations/") && !p.startsWith("/admin/locations/discover")) },
+    { href: "/admin/organizers", label: "Veranstalter", icon: <Building2 size={15} className="shrink-0" aria-hidden="true" />, active: p => p.startsWith("/admin/organizers") },
   ] },
   { id: "shows", title: "Shows", icon: <Clapperboard size={21} />, items: [
-    { href: "/admin/shows", label: "Alle Shows", active: p => p.startsWith("/admin/shows") },
-    { href: "/admin/tourkarte", label: "Tourkarte", active: p => p.startsWith("/admin/tourkarte") },
+    { href: "/admin/shows", label: "Alle Shows", icon: <CalendarDays size={15} className="shrink-0" aria-hidden="true" />, active: p => p.startsWith("/admin/shows") },
+    { href: "/admin/tourkarte", label: "Tourkarte", icon: <Map size={15} className="shrink-0" aria-hidden="true" />, active: p => p.startsWith("/admin/tourkarte") },
   ] },
+  
   { id: "crew", title: "Crew", icon: <UsersRound size={21} />, items: [
     { href: "/admin/markus", label: "Markus", icon: <Piano size={15} className="shrink-0" aria-hidden="true" />, active: p => p === "/admin/markus" },
   ] },

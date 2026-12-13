@@ -2,11 +2,16 @@ import Link from "next/link";
 import { supabaseAdmin } from "@/app/lib/supabaseAdmin";
 import TransferButton from "./TransferButton";
 import CompetitionForm from "./CompetitionForm";
+import CompetitionAkte from "./CompetitionAkte";
 import { applicationsPath, competitionStatuses, type Competition } from "./competition";
 
 const statusStyles = {
   offen: "bg-zinc-100 text-zinc-700",
+  pruefung: "bg-blue-100 text-blue-900",
+  bewerbung_vorbereiten: "bg-violet-100 text-violet-900",
   beworben: "bg-amber-100 text-amber-900",
+  rueckmeldung: "bg-orange-100 text-orange-900",
+  rueckmeldung_eingegangen: "bg-blue-100 text-blue-900",
   zusage: "bg-lime-100 text-lime-900",
   absage: "bg-red-100 text-red-900",
   zurueckgezogen: "bg-zinc-100 text-zinc-700",
@@ -67,6 +72,15 @@ export default async function Page({
   if (creating || selected) {
     const formUrl = formHref(selected ? "edit" : "new", selected?.id ?? "1");
     const announcement = selected?.announcement_url?.trim();
+    const selectedOrganizer = selected?.organizer_id ? organizers.data.find((contact) => contact.id === selected.organizer_id) : undefined;
+    const selectedVenue = selected?.venue_id ? venues.data.find((contact) => contact.id === selected.venue_id) : undefined;
+    const { data: competitionFiles } = selected
+      ? await supabaseAdmin.from("competition_files").select("id,file_name,file_size,storage_path").eq("competition_id", selected.id).order("created_at", { ascending: false })
+      : { data: [] };
+    const files = await Promise.all((competitionFiles ?? []).map(async (file) => {
+      const { data: signed } = await supabaseAdmin.storage.from("booking-artist-files").createSignedUrl(file.storage_path, 60 * 60);
+      return { id: file.id, file_name: file.file_name, file_size: file.file_size, signed_url: signed?.signedUrl ?? null };
+    }));
     return (
       <section className="space-y-5 text-zinc-950 sm:space-y-6">
         <header className="flex flex-wrap items-center justify-between gap-3 px-1 py-1">
@@ -80,7 +94,13 @@ export default async function Page({
             <Link href={overviewHref} className={backClass}>← Zurück</Link>
           </div>
         </header>
-        <CompetitionForm key={selected?.id ?? "new"} competition={selected} organizers={organizers.data} venues={venues.data} formUrl={formUrl} createdVenue={venueNames.has(venue ?? "") ? venue : undefined} createdOrganizer={organizerNames.has(organizer ?? "") ? organizer : undefined} />
+        {selected ? (
+          <CompetitionAkte competition={selected} organizer={selectedOrganizer} venue={selectedVenue}>
+            <CompetitionForm key={selected.id} competition={selected} organizers={organizers.data} venues={venues.data} formUrl={formUrl} createdVenue={venueNames.has(venue ?? "") ? venue : undefined} createdOrganizer={organizerNames.has(organizer ?? "") ? organizer : undefined} files={files} />
+          </CompetitionAkte>
+        ) : (
+          <CompetitionForm key="new" competition={selected} organizers={organizers.data} venues={venues.data} formUrl={formUrl} createdVenue={venueNames.has(venue ?? "") ? venue : undefined} createdOrganizer={organizerNames.has(organizer ?? "") ? organizer : undefined} />
+        )}
       </section>
     );
   }

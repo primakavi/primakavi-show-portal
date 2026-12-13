@@ -561,6 +561,19 @@ export default function AcquisitionDetailClient({
 
   const nextTask = openTasks[0] || null;
 
+  const isBooked = Boolean(linkedShowId || acquisition.converted_to_show || acquisition.status === "Gebucht 🎉");
+  const isRejected = acquisition.status === "Abgesagt";
+  const isClosed = isBooked || isRejected || isArchived;
+  const handoffTime = latestSonjaHandoff ? Date.parse(latestSonjaHandoff.sent_at || latestSonjaHandoff.created_at) : 0;
+  const laterMail = timelineEmails.some(mail =>
+    isFollowUpContactEmail(mail) && Date.parse(mail.sent_at || mail.received_at || mail.created_at) > handoffTime
+  );
+  const waitingForSonja = Boolean(latestSonjaHandoff && !isClosed && !laterMail);
+  const latestContactMail = timelineEmails.filter(isFollowUpContactEmail).slice().sort((a, b) => Date.parse(b.sent_at || b.received_at || b.created_at) - Date.parse(a.sent_at || a.received_at || a.created_at))[0];
+  const hasResponse = latestContactMail ? latestContactMail.direction === "incoming" : ["Rückmeldung", "Antwort", "Interesse", "Verhandlung"].includes(acquisition.status || "");
+  const nextActionTitle = isBooked ? "Erfolgreich abgeschlossen" : isRejected ? "Abgeschlossen · Absage" : isArchived ? "Akquise abgeschlossen" : nextTask ? nextTask.title : waitingForSonja ? "Auf Sonjas Rückmeldung warten" : hasResponse ? "Rückmeldung bearbeiten" : acquisition.next_step || "Noch keine Aufgabe";
+  const nextActionDetail = isClosed ? "" : nextTask ? (nextTask.due_at ? `Fällig ${new Date(nextTask.due_at).toLocaleDateString("de-DE")}` : "Ohne Fälligkeit") : waitingForSonja && latestSonjaHandoff ? `Übergeben am ${formatDate((latestSonjaHandoff.sent_at || latestSonjaHandoff.created_at).slice(0, 10))}` : hasResponse ? "Veranstalter hat bereits geantwortet." : acquisition.next_follow_up_at ? `Follow-up ${formatDate(acquisition.next_follow_up_at)}` : "Wiedervorlage offen";
+
   const title = organizer?.name || venue?.name || "Akquise";
 
   const locationLine = organizer ? [organizer.city, organizer.country].filter(Boolean).join(", ") : [venue?.city, venue?.state].filter(Boolean).join(", ");
@@ -639,11 +652,9 @@ export default function AcquisitionDetailClient({
 
               <p className="text-xs font-black uppercase tracking-[0.18em] text-zinc-400">Nächste Aktion</p>
 
-              {latestSonjaHandoff && <p className="mt-2 text-xs font-black text-zinc-700">↗ An Sonja weitergeleitet · Rückmeldung ausstehend</p>}
-
-            <p className="mt-2 text-xl font-black text-zinc-950">{nextTask?.title || acquisition.next_step || "Noch keine Aufgabe"}</p>
-
-              <p className="mt-1 text-sm font-semibold text-zinc-500">{nextTask?.due_at ? `Fällig ${new Date(nextTask.due_at).toLocaleDateString("de-DE")}` : acquisition.next_follow_up_at ? `Follow-up ${formatDate(acquisition.next_follow_up_at)}` : "Wiedervorlage offen"}</p>
+              {waitingForSonja && nextTask && <p className="mt-2 text-xs font-black text-zinc-700">↗ An Sonja weitergeleitet · Rückmeldung ausstehend</p>}
+              <p className="mt-2 text-xl font-black text-zinc-950">{nextActionTitle}</p>
+              {nextActionDetail && <p className="mt-1 text-sm font-semibold text-zinc-500">{nextActionDetail}</p>}
 
               <div className="mt-5 flex flex-wrap gap-2">
 

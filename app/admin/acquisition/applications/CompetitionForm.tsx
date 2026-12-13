@@ -6,6 +6,7 @@ import { saveCompetition } from "./actions";
 import { competitionStatuses, type Competition } from "./competition";
 
 type Contact = { id: string; name: string; city: string | null };
+type CompetitionFile = { id: string; file_name: string; file_size: number; signed_url: string | null };
 
 const fieldClass = "mt-2 block min-h-12 w-full rounded-xl bg-[#fbf7ef] px-4 py-3 text-sm font-semibold normal-case tracking-normal text-zinc-950 outline-none ring-1 ring-transparent transition focus:bg-white focus:ring-black/20";
 
@@ -16,6 +17,7 @@ export default function CompetitionForm({
   formUrl,
   createdVenue,
   createdOrganizer,
+  files = [],
 }: {
   competition?: Competition;
   organizers: Contact[];
@@ -23,6 +25,7 @@ export default function CompetitionForm({
   formUrl: string;
   createdVenue?: string;
   createdOrganizer?: string;
+  files?: CompetitionFile[];
 }) {
   const [message, action, pending] = useActionState(saveCompetition, "");
   const formRef = useRef<HTMLFormElement>(null);
@@ -101,6 +104,22 @@ export default function CompetitionForm({
         </div>
       </section>
       <section className={cardClass}>
+        <h2 className="mb-1 text-xl font-bold">Bewerbungsunterlagen</h2>
+        <p className="mb-4 text-sm text-zinc-600">Ausschreibung, Bewerbungsformular oder wichtige PDF-Dateien direkt bei diesem Wettbewerb ablegen.</p>
+        <input className="block w-full rounded-xl bg-[#fbf7ef] px-4 py-3 text-sm font-semibold file:mr-3 file:rounded-full file:border-0 file:bg-zinc-950 file:px-4 file:py-2 file:font-bold file:text-white" type="file" name="application_file" accept=".pdf,.doc,.docx,.odt,.jpg,.jpeg,.png" />
+        <p className="mt-2 text-xs text-zinc-500">Eine Datei pro Speichervorgang, maximal 10 MB.</p>
+        {files.length > 0 && (
+          <ul className="mt-4 divide-y divide-black/5 rounded-xl border border-black/5">
+            {files.map((file) => (
+              <li key={file.id} className="flex items-center justify-between gap-3 px-4 py-3 text-sm">
+                <span className="min-w-0 truncate font-semibold">📄 {file.file_name}</span>
+                {file.signed_url && <a className="shrink-0 font-bold underline" href={file.signed_url} target="_blank" rel="noopener noreferrer">Öffnen ↗</a>}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+      <section className={cardClass}>
         <h2 className="mb-4 text-xl font-bold">Veranstalter und Spielstätte</h2>
         <div className="grid gap-4 sm:grid-cols-2">
           <ContactPicker label="Veranstalter" name="organizer_id" contacts={organizers}
@@ -125,6 +144,14 @@ export default function CompetitionForm({
           <label className="block text-xs font-black uppercase tracking-[0.12em] text-zinc-600">
             Nächster Schritt
             <input className={fieldClass} name="next_step" defaultValue={competition?.next_step ?? ""} placeholder="Ausschreibung anfragen" />
+          </label>
+          <label className="block text-xs font-black uppercase tracking-[0.12em] text-zinc-600">
+            Bewerbung eingereicht am
+            <input className={fieldClass} type="date" name="submitted_at" defaultValue={competition?.submitted_at?.slice(0, 10) ?? ""} />
+          </label>
+          <label className="block text-xs font-black uppercase tracking-[0.12em] text-zinc-600">
+            Rückmeldung am
+            <input className={fieldClass} type="date" name="response_at" defaultValue={competition?.response_at?.slice(0, 10) ?? ""} />
           </label>
           <label className="block text-xs font-black uppercase tracking-[0.12em] text-zinc-600">
             Ausschreibungslink
