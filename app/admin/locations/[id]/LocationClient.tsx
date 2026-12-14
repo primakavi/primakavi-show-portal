@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { isCompletedStatus } from "../../acquisition/status";
 import {
   useState,
   useEffect,
@@ -8,6 +9,8 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
+
+type LocationContact = { id: string; name: string; role: string | null; email: string | null; phone: string | null; is_primary: boolean };
 
 type Venue = {
   id: string;
@@ -223,6 +226,10 @@ const STATES = [
 
 export default function LocationClient({
   venue,
+  contacts = [],
+  contactsError,
+  saveContact,
+  manageContact,
   linkedOrganizers = [],
   linkedOrganizerAcquisitions = [],
   shows,
@@ -246,6 +253,10 @@ export default function LocationClient({
   importedFromDiscover = false,
 }: {
   venue: Venue;
+  contacts?: LocationContact[];
+  contactsError?: string;
+  saveContact?: (data: FormData) => Promise<SaveResult>;
+  manageContact?: (data: FormData) => Promise<SaveResult>;
   linkedOrganizers?: LinkedOrganizer[];
   linkedOrganizerAcquisitions?: LinkedOrganizerAcquisition[];
   shows: LocationShow[];
@@ -304,6 +315,25 @@ export default function LocationClient({
   const [success, setSuccess] = useState(false);
   const [showActivityForm, setShowActivityForm] = useState(false);
   const [editingLocationContacts, setEditingLocationContacts] = useState<Record<number, boolean>>({1: false, 2: false});
+  const [contactDraft, setContactDraft] = useState<LocationContact | null>(null);
+  const [contactMessage, setContactMessage] = useState<string | null>(null);
+  const [contactPending, setContactPending] = useState(false);
+  async function submitContact(operation: "save" | "primary" | "delete", contact: LocationContact) {
+    if (operation === "delete" && !window.confirm(`Ansprechpartner ${contact.name} wirklich löschen?`)) return;
+    const action = operation === "save" ? saveContact : manageContact;
+    if (!action) return;
+    const data = new FormData();
+    data.set("operation", operation);
+    for (const [key, value] of Object.entries(contact)) data.set(key, String(value ?? ""));
+    setContactPending(true);
+    setContactMessage(null);
+    try {
+      const result = await action(data);
+      setContactMessage(result.message);
+      if (result.success) setContactDraft(null);
+    } catch { setContactMessage("Kontakt konnte nicht gespeichert werden."); }
+    finally { setContactPending(false); }
+  }
   const [showNewAcquisitionForm, setShowNewAcquisitionForm] = useState(false);
   const [showNewRoundForm, setShowNewRoundForm] = useState(false);
   const [showManageRounds, setShowManageRounds] = useState(false);
@@ -390,10 +420,7 @@ export default function LocationClient({
 
     const status = String(item.status || "").toLowerCase();
 
-    return (
-      !status.includes("gebucht") &&
-      !status.includes("abgesagt")
-    );
+    return !isCompletedStatus(status);
   });
 
   // Ein neuer Akquise-Vorgang ist noch kein tatsächlicher Kontakt.
@@ -468,7 +495,7 @@ export default function LocationClient({
   const nextAction = acquisition.filter((item) => {
     if (item.archived_at || !item.next_follow_up_at) return false;
     const status = String(item.status || "").toLowerCase();
-    return !status.includes("gebucht") && !status.includes("abgesagt");
+    return !isCompletedStatus(status);
   }).sort((a, b) => String(a.next_follow_up_at).localeCompare(String(b.next_follow_up_at)))[0];
 
   return (
@@ -649,7 +676,33 @@ export default function LocationClient({
           {/* ANSPRECHPARTNER – kompakte Karten wie in der Organizer-Akte.
               Die Felder bleiben auch eingeklappt im DOM und werden beim
               Speichern der Stammdaten weiterhin übermittelt. */}
-          <div className="grid min-w-0 gap-5 xl:grid-cols-2">
+          {!isNew && saveContact ? (
+            <div className="space-y-3">
+              {contactsError ? <p role="alert" className="text-red-700">Kontakte konnten nicht geladen werden: {contactsError}</p> : <>
+                <div className="grid min-w-0 gap-5 xl:grid-cols-2">
+                  {contacts.map(contact => <Card key={contact.id} title={contact.name} icon="👤" action={<button type="button" disabled={contactPending} onClick={() => setContactDraft({...contact})} className="rounded-full bg-[#fbf7ef] px-3 py-2 text-xs font-black">✏️ Bearbeiten</button>}>
+                    {contact.is_primary && <p className="text-xs font-bold text-lime-700">Hauptansprechpartner</p>}
+                    <p className="text-sm text-zinc-500">{contact.role}</p>
+                    {contact.email && <a className="block break-all text-sm" href={`mailto:${contact.email}`}>{contact.email}</a>}
+                    {contact.phone && <a className="block text-sm" href={`tel:${contact.phone}`}>{contact.phone}</a>}
+                    <div className="mt-3 flex flex-wrap gap-3 text-xs font-bold">
+                      {!contact.is_primary && <button type="button" disabled={contactPending} onClick={() => submitContact("primary", contact)}>Als Hauptansprechpartner festlegen</button>}
+                      <button type="button" disabled={contactPending} className="text-red-700" onClick={() => submitContact("delete", contact)}>Löschen</button>
+                    </div>
+                  </Card>)}
+                  <button type="button" disabled={contactPending} onClick={() => setContactDraft({id:"",name:"",role:null,email:null,phone:null,is_primary:false})} className="min-h-[150px] rounded-[1.7rem] border border-dashed border-black/10 bg-white/50 p-6 text-sm font-black text-zinc-500">+ Ansprechpartner hinzufügen</button>
+                </div>
+                {contactDraft && <Card title={contactDraft.id ? "Ansprechpartner bearbeiten" : "Neuer Ansprechpartner"} icon="👤">
+                  <div className="grid gap-3 md:grid-cols-2">
+                    {([ ["name","Name"], ["role","Funktion"], ["email","E-Mail"], ["phone","Telefon"] ] as const).map(([key,label]) => <label key={key} className="text-sm font-bold">{label}<input type="text" className="mt-1 block w-full rounded-xl border border-zinc-200 p-3 font-normal" value={contactDraft[key] || ""} onChange={event => setContactDraft(current => current ? {...current,[key]:event.target.value} : current)} /></label>)}
+                  </div>
+                  <div className="mt-3 flex gap-3"><button type="button" disabled={contactPending || !contactDraft.name.trim()} onClick={() => submitContact("save", contactDraft)} className="rounded-full bg-lime-300 px-4 py-2 text-sm font-black">Kontakt speichern</button><button type="button" disabled={contactPending} onClick={() => setContactDraft(null)}>Abbrechen</button></div>
+                </Card>}
+              </>}
+              {contactMessage && <p role="status" className="text-sm font-semibold">{contactMessage}</p>}
+            </div>
+          ) : (
+<div className="grid min-w-0 gap-5 xl:grid-cols-2">
             {([1, 2] as const).map((slot) => {
               const second = slot === 2;
               const name = second ? venue.contact_name_2 : venue.contact_name;
@@ -709,6 +762,7 @@ export default function LocationClient({
               );
             })}
           </div>
+          )}
 
           {/* AKQUISE */}
 
@@ -868,6 +922,7 @@ export default function LocationClient({
                             "Verhandlung",
                             "Gebucht 🎉",
                             "Abgesagt",
+                            "Keine Rückmeldung",
                           ]}
                           className="md:col-span-2"
                         />
@@ -2119,13 +2174,14 @@ function getLocationStatus(
   // Veranstalterstatus verschmolzen werden. Hier nur die Chancen aggregieren.
   const current = allAcquisition.filter((item) => !item.archived_at);
   const evaluated = current.length > 0 ? current : allAcquisition;
-  const counts = { booked: 0, interested: 0, waiting: 0, rejected: 0, other: 0 };
+  const counts = { booked: 0, interested: 0, waiting: 0, rejected: 0, noResponse: 0, other: 0 };
 
   for (const item of evaluated) {
     const status = normalize(item.status);
     if (isBooked(status)) counts.booked++;
     else if (isRejected(status)) counts.rejected++;
     else if (isInterested(status)) counts.interested++;
+    else if (status === "keine rückmeldung") counts.noResponse++;
     else if (isWaiting(status)) counts.waiting++;
     else counts.other++;
   }
@@ -2137,6 +2193,7 @@ function getLocationStatus(
     counts.interested && `${counts.interested} mit Interesse`,
     counts.waiting && `${counts.waiting} Rückmeldung offen`,
     counts.rejected && `${counts.rejected} abgesagt`,
+    counts.noResponse && `${counts.noResponse} keine Rückmeldung`,
     counts.other && `${counts.other} weiterer Status`,
   ].filter(Boolean).join(" · ");
 
