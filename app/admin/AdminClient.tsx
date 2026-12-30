@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
+import HistoricalShowModal, { type HistoricalVenue, type HistoricalResult } from "./HistoricalShowModal";
 type ShowRow = {
   id: string;
   token: string;
@@ -25,6 +26,7 @@ type ShowRow = {
   venue_address?: string | null;
   internal_status?: string | null;
   closure_complete?: boolean;
+  historical_only?: boolean | null;
   billing_status?: string | null;
   contract_status?: string | null;
   follow_up_date?: string | null;
@@ -78,12 +80,18 @@ export default function AdminClient({
   shows,
   resumeShowId,
   createShowAction,
+  createHistoricalShowAction,
+  historicalVenues,
+  historicalLastDate,
   deleteShowAction,
   duplicateShowAction,
 }: {
   shows: ShowRow[];
   resumeShowId?: string;
   createShowAction: (id: string) => Promise<{ id?: string; error?: string }>;
+  createHistoricalShowAction: (data: FormData) => Promise<HistoricalResult>;
+  historicalVenues: HistoricalVenue[];
+  historicalLastDate: string;
   deleteShowAction: (formData: FormData) => void | Promise<void>;
   duplicateShowAction: (formData: FormData) => Promise<{ id: string }>;
 }) {
@@ -93,6 +101,7 @@ export default function AdminClient({
   const [phase, setPhase] = useState<PhaseKey>("alle");
   const [year, setYear] = useState("alle");
   const [showCreateConfirm, setShowCreateConfirm] = useState(false);
+  const [showHistorical, setShowHistorical] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
   const [createError, setCreateError] = useState("");
   const createInFlight = useRef(false);
@@ -222,13 +231,19 @@ const optionsCount = shows.filter((show) => {
       <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-1 py-1">
         <h1 className="text-3xl font-bold tracking-tight">Alle Shows</h1>
 
-        <button
-          type="button"
-          onClick={() => setShowCreateConfirm(true)}
-          className="inline-flex items-center justify-center rounded-full bg-lime-300 px-5 py-3 text-sm font-black text-zinc-950 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md"
-        >
-          + Neue Show-Akte
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={() => setShowHistorical(true)}
+            className="inline-flex items-center justify-center rounded-full bg-white px-5 py-3 text-sm font-black text-zinc-800 ring-1 ring-black/10 transition hover:bg-[#fbf7ef]">
+            ↶ Show nachtragen
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowCreateConfirm(true)}
+            className="inline-flex items-center justify-center rounded-full bg-lime-300 px-5 py-3 text-sm font-black text-zinc-950 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md"
+          >
+            + Neue Show-Akte
+          </button>
+        </div>
       </header>
 <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
   <ShowStat
@@ -371,6 +386,22 @@ const optionsCount = shows.filter((show) => {
           onCancel={() => setShowCreateConfirm(false)}
           error={createError}
           onConfirm={handleCreateShow}
+        />
+      )}
+      {showHistorical && (
+        <HistoricalShowModal
+          venues={historicalVenues}
+          lastDate={historicalLastDate}
+          createAction={createHistoricalShowAction}
+          onCancel={() => setShowHistorical(false)}
+          onSaved={(id, continueEntry) => {
+            setFilter("gespielt");
+            setPhase("alle");
+            setYear("alle");
+            setQuery("");
+            if (continueEntry) router.refresh();
+            else { setShowHistorical(false); router.push(`/admin/shows/${id}`); }
+          }}
         />
       )}
       {copyShow && (
@@ -553,7 +584,9 @@ function ShowCard({
           show.internal_status !== "abgesagt" &&
           show.internal_status !== "option" && (
             <p className="mt-1 text-[10px] font-bold text-zinc-400">
-              Abrechnung: {billingLabel(show.billing_status)}
+              {show.historical_only && show.billing_status === "offen"
+                ? "Abrechnung nicht nachverfolgt"
+                : `Abrechnung: ${billingLabel(show.billing_status)}`}
             </p>
           )}
       </div>
@@ -808,6 +841,7 @@ function hasShowAddress(show: ShowRow) {
 
 function getActionItems(show: ShowRow) {
   const items: string[] = [];
+  if (show.historical_only) return items;
   const isPast = isPastDate(show.show_date);
   const finalcheckDue = isFinalcheckDue(show);
   const finalcheckComplete = isFinalcheckComplete(show);
@@ -888,6 +922,9 @@ function getStatus(show: ShowRow) {
     };
   }
   if (isPastDate(show.show_date)) {
+    if (show.historical_only) {
+      return { key: "abgeschlossen", label: "✓ Historisch erfasst", className: "bg-emerald-100 text-emerald-700" };
+    }
     if (show.closure_complete) {
       return {
         key: "abgeschlossen",

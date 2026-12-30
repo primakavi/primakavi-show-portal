@@ -208,14 +208,6 @@ export default async function ShowAkteV2Page({
   const show = showResult.data;
   if (showResult.error || !show) notFound();
 
-  // Nur ausdrücklich dieser Show zugeordnete E-Mails; keine Akquise-Vererbung.
-  const { data: showCommunication, error: showCommunicationError } = await supabaseAdmin
-    .from("crm_emails")
-    .select("id, direction, from_email, to_emails, subject, body_text, sent_at, received_at, created_at")
-    .eq("show_id", id)
-    .neq("inbox_state", "deleted")
-    .order("created_at", { ascending: false });
-
   const copySource = show.copy_setup_pending && show.copy_source_show_id
     ? (await supabaseAdmin.schema("booking").from("shows").select("id, venue, city, show_date").eq("id", show.copy_source_show_id).maybeSingle()).data
     : null;
@@ -430,6 +422,13 @@ export default async function ShowAkteV2Page({
   });
 
   const economicsSummary = getEconomicsSummary(economics);
+  const historicalRevenueMissing = show.historical_only && economics?.revenue_total == null;
+  const historicalCostsMissing = show.historical_only && economics?.profit == null &&
+    economics?.cost_total == null && !economics?.cost_items?.length;
+  const historicalProfitMissing = show.historical_only && economics?.profit == null;
+  const economicsRevenueLabel = historicalRevenueMissing ? "Nicht bekannt" : formatEuro(economicsSummary.revenue);
+  const economicsCostsLabel = historicalCostsMissing ? "Nicht bekannt" : formatEuro(economicsSummary.costs);
+  const economicsProfitLabel = historicalProfitMissing ? "Nicht bekannt" : formatEuro(economicsSummary.profit);
 
   // Nach der Show: erst komplett abgeschlossen, wenn die Nachbereitung
   // (inkl. Rechnung verschickt, Zahlung vollständig und Show bewertet)
@@ -443,6 +442,7 @@ export default async function ShowAkteV2Page({
   const worklistComplete =
     beforeShowChecklistComplete && afterShowChecklistComplete;
   const economicsComplete = Boolean(economics?.completed_at);
+  const historyOnly = show.historical_only === true;
   const postRated = Boolean(
     show.review_audience &&
       show.review_location &&
@@ -464,11 +464,12 @@ export default async function ShowAkteV2Page({
   const showHasTakenPlace = !["option", "abgesagt"].includes(show.internal_status) &&
     (["gespielt", "abgeschlossen"].includes(show.internal_status) || isPastShowDate(show.show_date));
   const showFullyComplete = showHasTakenPlace &&
-    ticketKnowledgeStatus !== "open" &&
-    paymentComplete && postRated && economicsComplete;
+    (historyOnly || (ticketKnowledgeStatus !== "open" &&
+    paymentComplete && postRated && economicsComplete));
 
   const nextStep = (() => {
     if (show.internal_status === "abgesagt") return { title: "Show abgesagt" };
+    if (historyOnly) return { title: "Historisch erfasst", detail: "Keine automatische Nachbereitung; fehlende Informationen können freiwillig ergänzt werden." };
     if (showFullyComplete) return { title: "Show abgeschlossen" };
     if (show.internal_status === "option") return {
       title: "Termin steht noch unter Option", action: "Buchungsstatus prüfen", href: "#show-booking-status",
@@ -529,6 +530,14 @@ export default async function ShowAkteV2Page({
 
         <div className="space-y-5 sm:space-y-6">
 
+          {showHasTakenPlace && (
+            <label className="flex items-start gap-3 rounded-xl bg-[#f7f3eb] p-4 text-sm font-bold text-zinc-800 ring-1 ring-black/5">
+              <input type="checkbox" name="historical_only" defaultChecked={historyOnly} className="mt-1 h-4 w-4 rounded accent-zinc-950" />
+              <span>Nur historisch erfassen (keine automatische Nachbereitung)
+                <span className="block mt-1 text-xs font-semibold text-zinc-500">Abwählen und speichern, wenn diese Show regulär nachbereitet werden soll. Unbekannte Zahlungs- und Vertragsdaten bleiben unverändert.</span>
+              </span>
+            </label>
+          )}
           {show.copy_setup_pending && (
             <div className="rounded-[1.4rem] bg-amber-50 p-4 ring-1 ring-amber-200">
               <div className="text-xs font-black uppercase tracking-[.14em] text-amber-700">Kopie · neue Show noch nicht eingerichtet</div>
@@ -696,7 +705,7 @@ export default async function ShowAkteV2Page({
                     <>
                       {showFullyComplete ? (
                         <span className="rounded-full bg-emerald-50 px-3 py-2 text-xs font-black text-emerald-700 ring-1 ring-emerald-100">
-                          ✅ Show abgeschlossen
+                          {historyOnly ? "✓ Historisch erfasst" : "✅ Show abgeschlossen"}
                         </span>
                       ) : (
                         <>
@@ -848,7 +857,7 @@ export default async function ShowAkteV2Page({
                   {nextStep.action}
                 </ShowStepLink>
               )}
-              {showHasTakenPlace && !postRated && nextStep.href !== "#show-bewertung" && (
+              {showHasTakenPlace && !historyOnly && !postRated && nextStep.href !== "#show-bewertung" && (
                 <ShowStepLink href="#show-bewertung" className="rounded-xl bg-white px-4 py-2.5 text-sm font-bold ring-1 ring-black/10 hover:bg-[#fbf7ef]">
                   Show bewerten
                 </ShowStepLink>
@@ -856,6 +865,7 @@ export default async function ShowAkteV2Page({
             </div>
           </section>
 
+          {!historyOnly && (<>
           {/* COMMAND CENTER */}
           <section className="rounded-[1.55rem] bg-white p-5 shadow-sm ring-1 ring-black/5 sm:p-6">
             <div className="flex flex-wrap items-start justify-between gap-4">
@@ -1048,7 +1058,9 @@ export default async function ShowAkteV2Page({
             </div>
           </details>
 
-          {finalCheck.visible && (
+          </>)}
+
+          {!historyOnly && finalCheck.visible && (
             <section id="finalcheck" className={`rounded-[1.55rem] p-5 shadow-sm ring-1 sm:p-6 ${finalCheck.ready ? "bg-emerald-50 ring-emerald-200" : "bg-[#fffaf0] ring-amber-200"}`}>
               <div className="flex flex-wrap items-start justify-between gap-4">
                 <div>
@@ -1789,9 +1801,9 @@ export default async function ShowAkteV2Page({
               preview={
                 economics
                   ? [
-                      `${formatEuro(economicsSummary.revenue)} Einnahmen`,
-                      `${formatEuro(economicsSummary.costs)} Kosten`,
-                      `${formatEuro(economicsSummary.profit)} Ergebnis`,
+                      `${economicsRevenueLabel} Einnahmen`,
+                      `${economicsCostsLabel} Kosten`,
+                      `${economicsProfitLabel} Ergebnis`,
                     ]
                   : ["Noch keine Auswertung"]
               }
@@ -1799,9 +1811,9 @@ export default async function ShowAkteV2Page({
               {economics ? (
                 <>
                   <div className="grid gap-3 sm:grid-cols-3">
-                    <MiniMetric label="Einnahmen" value={formatEuro(economicsSummary.revenue)} />
-                    <MiniMetric label="Kosten" value={formatEuro(economicsSummary.costs)} />
-                    <MiniMetric label="Ergebnis" value={formatEuro(economicsSummary.profit)} />
+                    <MiniMetric label="Einnahmen" value={economicsRevenueLabel} />
+                    <MiniMetric label="Kosten" value={economicsCostsLabel} />
+                    <MiniMetric label="Ergebnis" value={economicsProfitLabel} />
                   </div>
                   {occupancy !== null && (
                     <p className="text-xs font-bold text-zinc-500">
@@ -1829,9 +1841,9 @@ export default async function ShowAkteV2Page({
               icon="🏁"
               title="Show abschließen"
               state={showFullyComplete ? "done" : "open"}
-              doneLabel="✓ Show abgeschlossen"
+              doneLabel={historyOnly ? "✓ Historisch erfasst" : "✓ Show abgeschlossen"}
               preview={[
-                `${[
+                historyOnly ? "Keine automatische Nachbereitung" : `${[
                   ticketKnowledgeStatus !== "open",
                   show.invoice_sent === true || invoiceNotRequired,
                   paymentComplete,
@@ -1840,6 +1852,9 @@ export default async function ShowAkteV2Page({
                 ].filter(Boolean).length}/5 Abschlusskriterien erfüllt`,
               ]}
             >
+              {historyOnly ? (
+                <p className="rounded-xl bg-emerald-50 px-4 py-3 text-sm font-bold text-emerald-800">Diese Show zählt zur Historie. Unbekannte Daten bleiben offen, erzeugen aber keine automatischen Nachbereitungsaufgaben.</p>
+              ) : <>
               <div className="grid gap-2 md:grid-cols-2">
                 <CompletionLine label="Ticketzahlen erfasst / nicht weitergegeben" done={ticketKnowledgeStatus !== "open"} />
                 <CompletionLine label={invoiceNotRequired ? "Rechnung nicht erforderlich" : "Rechnung verschickt"} done={show.invoice_sent === true || invoiceNotRequired} />
@@ -1857,6 +1872,7 @@ export default async function ShowAkteV2Page({
                   ? "✓ Diese Show ist vollständig abgeschlossen."
                   : "Die Show ist abgeschlossen, sobald alle fünf Kriterien erfüllt sind."}
               </p>
+              </>}
             </FormSection>
           </div>
 
@@ -1937,7 +1953,6 @@ export default async function ShowAkteV2Page({
 
           </section>
         </div>
-
 
         <div className="fixed bottom-5 left-[calc(260px+2rem)] right-8 z-30 rounded-[1.5rem] bg-zinc-950 p-3 text-white shadow-2xl">
           <div className="mx-auto flex max-w-7xl items-center justify-between gap-3">
@@ -2174,6 +2189,7 @@ async function saveShowV2Action(formData: FormData): Promise<{ error: string } |
       venue_id,
       organizer_id,
       is_self_organized,
+      historical_only,
       self_organized_ticketing,
       venue,
       city,
@@ -2334,15 +2350,20 @@ async function saveShowV2Action(formData: FormData): Promise<{ error: string } |
     ? ALL_CHECKLIST
     : Array.from(MANUAL_CHECKLIST);
 
-  for (const key of checklistKeysToSave) {
-    existingChecklist[key] =
-      formData.get(`checklist_${key}`) === "on";
+  if (!current.historical_only) {
+    for (const key of checklistKeysToSave) {
+      existingChecklist[key] = formData.get(`checklist_${key}`) === "on";
+    }
   }
+  const historicalOnly = formData.get("historical_only") === "on" &&
+    !!showDate && showDate < berlinToday() &&
+    !["option", "abgesagt"].includes(submittedInternalStatus);
 
   const patch: Record<string, any> = {
     venue_id: venueId,
     organizer_id: organizerId,
     is_self_organized: isSelfOrganized,
+    historical_only: historicalOnly,
     self_organized_ticketing: isSelfOrganized ? selfOrganizedTicketing : null,
     markus_included: castRows.some((row) => isMarkusSchell(row.name)),
 
@@ -2719,6 +2740,9 @@ async function saveShowV2Action(formData: FormData): Promise<{ error: string } |
     invoice_amount: patch.invoice_amount !== undefined ? patch.invoice_amount : current.invoice_amount,
   }, paidAmount);
   patch.billing_status = billing.exempt ? "nicht_relevant" : billing.payment ? "bezahlt" : "offen";
+  if (historicalOnly) {
+    patch.website_visible = false;
+  }
   if (submittedInternalStatus === "abgesagt" && showDate && showDate < berlinToday()) {
     patch.website_visible = false;
   }
@@ -3278,6 +3302,7 @@ function getSmartTasks({
   files: any[]; travelLegs: any[]; economics: any; ticketsSoldEntered: boolean; showIsDeferred: boolean; finalCheck: any;
 }) {
   const tasks: { label: string; href: string; manual: boolean; followUpDate?: string | null }[] = [];
+  if (show.historical_only) return tasks;
   const played =
     isPastShowDate(show.show_date) ||
     ["gespielt", "abgeschlossen"].includes(String(show.internal_status || ""));

@@ -2,6 +2,9 @@ import Link from "next/link";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { supabaseAdmin } from "@/app/lib/supabaseAdmin";
+import { isShowSonja, isMarkusSchell } from "@/app/lib/show-cast";
+import { berlinToday } from "@/app/lib/show-closure";
+import { ChevronDown } from "lucide-react";
 
 type ShowRow = {
   id: string;
@@ -10,6 +13,10 @@ type ShowRow = {
   venue: string | null;
   city: string | null;
   internal_status: string | null;
+  historical_only: boolean;
+  is_self_organized: boolean | null;
+  cast_confirmed: boolean | null;
+  markus_included: boolean | null;
   accommodation_hotel_name: string | null;
   accommodation_actual_cost: number | string | null;
   promo_print_cost: number | string | null;
@@ -24,6 +31,7 @@ type EconomicsRow = {
   cost_fee?: number | string | null;
   cost_misc?: number | string | null;
   profit?: number | string | null;
+  completed_at?: string | null;
   revenue_items?: unknown;
   cost_items?: unknown;
 };
@@ -62,11 +70,16 @@ const MONTHS = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", 
 export default async function AnalyticsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ year?: string; saved?: string; edit?: string; view?: string; showLimit?: string; locationLimit?: string; revenueLimit?: string; fixedCostLimit?: string }>;
+  searchParams: Promise<{ year?: string; program?: string; cast?: string; eventType?: string; saved?: string; edit?: string; view?: string; showLimit?: string; locationLimit?: string; revenueLimit?: string; fixedCostLimit?: string }>;
 }) {
   const params = await searchParams;
-  const currentYear = new Date().getFullYear();
-  const selectedYear = Number(params.year) || currentYear;
+  const currentYear = Number(berlinToday().slice(0, 4));
+  const requestedYear = Number(params.year);
+  const selectedYear = Number.isInteger(requestedYear) && requestedYear >= 1900 && requestedYear <= 2200 ? requestedYear : currentYear;
+  const selectedProgram = typeof params.program === "string" && params.program.length <= 250 ? params.program : "";
+  const selectedCast = typeof params.cast === "string" && params.cast.length <= 250 ? params.cast : "";
+  const selectedEventType = ["self", "guest"].includes(params.eventType || "") ? String(params.eventType) : "";
+  const segmentFiltered = Boolean(selectedProgram || selectedCast || selectedEventType);
   const currentView = ["overview", "shows", "programmes", "locations", "revenue", "variable-costs", "fixed-costs", "break-even"].includes(params.view || "")
     ? String(params.view)
     : "overview";
@@ -77,40 +90,59 @@ export default async function AnalyticsPage({
   const start = `${selectedYear}-01-01`;
   const end = `${selectedYear}-12-31`;
 
-  const [showsResult, economicsResult, fixedCostsResult, travelResult, castResult] = await Promise.all([
-    supabaseAdmin
-      .schema("booking")
-      .from("shows")
-      .select("id,show_date,program,venue,city,internal_status,accommodation_hotel_name,accommodation_actual_cost,promo_print_cost,promo_shipping_cost")
-      .gte("show_date", start)
-      .lte("show_date", end)
-      .order("show_date", { ascending: true }),
-    supabaseAdmin.schema("booking").from("show_economics").select("*"),
+  // Scope all dependent rows to the same year, before applying the programme/cast filters.
+  const [yearShows, fixedCostsResult] = await Promise.all([
+    loadAnalyticsRows<ShowRow>((from, to) => supabaseAdmin.schema("booking").from("shows")
+      .select("id,show_date,program,venue,city,internal_status,historical_only,is_self_organized,cast_confirmed,markus_included,accommodation_hotel_name,accommodation_actual_cost,promo_print_cost,promo_shipping_cost")
+      .gte("show_date", start).lte("show_date", end).order("show_date").order("id").range(from, to)),
     supabaseAdmin.schema("booking").from("fixed_costs").select("*").order("name"),
-    supabaseAdmin
-      .schema("booking")
-      .from("show_travel_legs")
-      .select("show_id,direction,transport_type,from_place,to_place,actual_cost"),
-    supabaseAdmin
-      .schema("booking")
-      .from("show_cast")
-      .select("show_id,name,role,actual_cost"),
   ]);
-
-  const allShows = (showsResult.data || []) as ShowRow[];
-  const playedShows = allShows.filter((show) => isPlayedStatus(show.internal_status));
-  const cancelledShows = allShows.filter((show) => isCancelledStatus(show.internal_status));
-  const shows = playedShows;
-  const economics = (economicsResult.data || []) as EconomicsRow[];
-  const travelLegs = (travelResult.data || []) as TravelLegRow[];
-  const castRows = (castResult.data || []) as CastRow[];
-
+  const idsForYear = yearShows.map(show => show.id);
+  const [economics, travelLegs, castRows] = await Promise.all([
+    loadAnalyticsRelated<EconomicsRow>(idsForYear, (ids, from, to) => supabaseAdmin.schema("booking").from("show_economics").select("*").in("show_id", ids).order("id").range(from, to)),
+    loadAnalyticsRelated<TravelLegRow>(idsForYear, (ids, from, to) => supabaseAdmin.schema("booking").from("show_travel_legs").select("show_id,direction,transport_type,from_place,to_place,actual_cost").in("show_id", ids).order("id").range(from, to)),
+    loadAnalyticsRelated<CastRow>(idsForYear, (ids, from, to) => supabaseAdmin.schema("booking").from("show_cast").select("show_id,name,role,actual_cost").in("show_id", ids).order("id").range(from, to)),
+  ]);
   const castByShow = new Map<string, CastRow[]>();
   for (const person of castRows) {
     const current = castByShow.get(person.show_id) || [];
     current.push(person);
     castByShow.set(person.show_id, current);
   }
+  const castInfoByShow = new Map(yearShows.map(show => [show.id, getAnalyticsCast(show, castByShow.get(show.id) || [])]));
+  const programOptions = new Map<string, string>();
+  const personOptions = new Map<string, string>();
+  for (const show of yearShows) {
+    const program = show.program?.trim();
+    if (program) programOptions.set(programKey(program), program);
+    for (const person of castInfoByShow.get(show.id)?.people ?? []) personOptions.set(person.key, person.name);
+  }
+  const programmeChoices = Array.from(programOptions.entries()).sort((a,b) => a[1].localeCompare(b[1], "de"));
+  const personChoices = Array.from(personOptions.entries()).sort((a,b) => a[1].localeCompare(b[1], "de"));
+  const allShows = yearShows.filter(show => {
+    const cast = castInfoByShow.get(show.id)!;
+    return (!selectedProgram || selectedProgram === programKey(show.program)) &&
+      (!selectedCast || (selectedCast === "solo" && cast.solo) || (selectedCast === "group" && cast.people.length > 0) ||
+        (selectedCast === "without-markus" && (cast.solo || cast.people.length > 0) && !cast.people.some(person => person.key === "person:markus schell")) ||
+        (selectedCast === "unknown" && !cast.solo && cast.people.length === 0) || cast.people.some(person => person.key === selectedCast)) &&
+      (!selectedEventType || (selectedEventType === "self" ? show.is_self_organized === true : show.is_self_organized !== true));
+  });
+  const playedShows = allShows.filter((show) => isPlayedStatus(show.internal_status));
+  const cancelledShows = allShows.filter((show) => isCancelledStatus(show.internal_status));
+  const shows = playedShows;
+
+  function analyticsHref(view: string, extra: Record<string, string | number> = {}, clearSegment = false) {
+    const query = new URLSearchParams({ year: String(selectedYear), view });
+    if (!clearSegment) {
+      if (selectedProgram) query.set("program", selectedProgram);
+      if (selectedCast) query.set("cast", selectedCast);
+      if (selectedEventType) query.set("eventType", selectedEventType);
+    }
+    for (const [key, value] of Object.entries(extra)) query.set(key, String(value));
+    return `/admin/analytics?${query.toString()}`;
+  }
+  const fixedCostSavedHref = analyticsHref("fixed-costs", { saved: 1 });
+  const fixedCostHref = analyticsHref("fixed-costs");
 
   const travelLegsByShow = new Map<string, TravelLegRow[]>();
   for (const leg of travelLegs) {
@@ -130,35 +162,43 @@ export default async function AnalyticsPage({
   const editingFixedCost = params.edit ? fixedCosts.find((item) => item.id === params.edit) || null : null;
 
   const showIds = new Set(shows.map((show) => show.id));
-  const showsById = new Map(shows.map((show) => [show.id, show]));
-  const economicsRowsByShow = new Map(
-    economics
-      .filter((row) => showIds.has(row.show_id) && hasEconomicData(row))
-      .map((row) => [row.show_id, row])
-  );
+  const economicsRowsByShow = new Map(economics.filter(row => showIds.has(row.show_id)).map(row => [row.show_id, row]));
 
-  const economicsByShow = new Map(
-    Array.from(economicsRowsByShow.entries()).map(([showId, row]) => {
-      const automaticShowCostItems = automaticCostItems(
-        showsById.get(showId),
-        travelLegsByShow.get(showId) || [],
-        castByShow.get(showId) || []
-      );
-      const manualCostItems = manualEconomicCostItems(
-        row.cost_items,
-        automaticShowCostItems
-      );
-
-      return [
-        showId,
-        economicsValues(row, automaticShowCostItems, manualCostItems),
-      ];
-    })
-  );
-
-  const totalRevenue = sum(shows.map((show) => economicsByShow.get(show.id)?.revenue || 0));
-  const variableCosts = sum(shows.map((show) => economicsByShow.get(show.id)?.costs || 0));
-  const contribution = totalRevenue - variableCosts;
+  // Revenue and direct costs can be independently known. Never treat a blank
+  // historical amount as zero or calculate a fictional contribution from it.
+  const economicsByShow = new Map(shows.map(show => {
+    const row = economicsRowsByShow.get(show.id);
+    const automatic = automaticCostItems(show, travelLegsByShow.get(show.id) || [], castByShow.get(show.id) || []);
+    const manual = manualEconomicCostItems(row?.cost_items, automatic);
+    const values = row ? economicsValues(row, automatic, manual) : { revenue: 0, costs: sum(automatic.map(item => item.amount)) };
+    const meaningful = Boolean(row && hasEconomicData(row));
+    const explicitCost = Array.isArray(row?.cost_items) && row.cost_items.some((item: any) => knownAmount(item?.amount));
+    const revenueKnown = Boolean(row && knownAmount(row.revenue_total) && (show.historical_only || meaningful || row.completed_at));
+    const costRecorded = Boolean(explicitCost || [row?.cost_travel, row?.cost_hotel, row?.cost_fee, row?.cost_misc].some(knownAmount));
+    // Settlement synchronization may set a calculated profit before actual
+    // costs are entered. For historical rows, require explicit costs or a
+    // deliberately completed economics record, not that derived profit alone.
+    const costsComplete = Boolean(row && (costRecorded || row.completed_at || (!show.historical_only && knownAmount(row.profit))));
+    const costsKnown = costsComplete || automatic.length > 0;
+    return [show.id, {
+      revenue: revenueKnown ? values.revenue : 0,
+      costs: costsKnown ? values.costs : 0,
+      revenueKnown, costsKnown, complete: revenueKnown && costsComplete,
+    }] as const;
+  }));
+  const revenueKnownShows = shows.filter(show => economicsByShow.get(show.id)?.revenueKnown);
+  const costKnownShows = shows.filter(show => economicsByShow.get(show.id)?.costsKnown);
+  const showsWithEconomics = shows.filter(show => economicsByShow.get(show.id)?.complete);
+  const totalRevenue = sum(revenueKnownShows.map(show => economicsByShow.get(show.id)!.revenue));
+  const variableCosts = sum(costKnownShows.map(show => economicsByShow.get(show.id)!.costs));
+  const completeRevenue = sum(showsWithEconomics.map(show => economicsByShow.get(show.id)!.revenue));
+  const completeCosts = sum(showsWithEconomics.map(show => economicsByShow.get(show.id)!.costs));
+  const contribution = completeRevenue - completeCosts;
+  const incompleteEconomicsCount = shows.length - showsWithEconomics.length;
+  const partialEconomicsCount = shows.filter(show => {
+    const econ = economicsByShow.get(show.id)!;
+    return !econ.complete && (econ.revenueKnown || econ.costsKnown);
+  }).length;
   const fixedCostsForYear = fixedCosts.reduce(
     (total, item) => total + fixedCostForYear(item, selectedYear),
     0
@@ -186,7 +226,6 @@ export default async function AnalyticsPage({
   );
   const operatingResult = contribution - fixedCostsForYear;
 
-  const showsWithEconomics = shows.filter((show) => economicsByShow.has(show.id));
   const avgContribution = showsWithEconomics.length ? contribution / showsWithEconomics.length : 0;
   const breakEvenShows = fixedCostsForYear > 0 && avgContribution > 0
     ? Math.ceil(fixedCostsForYear / avgContribution)
@@ -200,12 +239,11 @@ export default async function AnalyticsPage({
     const revenue = sum(monthShows.map((show) => economicsByShow.get(show.id)?.revenue || 0));
     const costs = sum(monthShows.map((show) => economicsByShow.get(show.id)?.costs || 0));
     const monthlyFixedCosts = sum(
-      fixedCostsTableMissing
+      fixedCostsTableMissing || segmentFiltered
         ? []
         : fixedCosts.map((item) => fixedCostForMonth(item, selectedYear, monthIndex))
     );
-    const result = revenue - costs - monthlyFixedCosts;
-    return { label, revenue, costs, fixedCosts: monthlyFixedCosts, result };
+    return { label, revenue, costs, fixedCosts: monthlyFixedCosts };
   });
   const rawMaxMonthly = Math.max(1, ...monthly.flatMap((m) => [m.revenue, m.costs, m.fixedCosts]));
   const { max: maxMonthly, ticks: yAxisTicks } = chartScale(rawMaxMonthly);
@@ -232,22 +270,24 @@ export default async function AnalyticsPage({
     // revenue_items sind einzelne Bestandteile davon (z. B. Merch).
     // Für die Show-Aufschlüsselung ergänzen wir den nicht separat gespeicherten
     // Rest automatisch als Gage / Künstleranteil.
-    const revenueItems =
+    const revenueItems = !econ?.revenueKnown ? [] :
       Math.abs(baseRevenue) >= 0.01
         ? [
-            { label: "Gage / Künstleranteil", amount: baseRevenue },
+            { label: show.is_self_organized ? "Ticketing / Verkauf" : "Gage / Künstleranteil", amount: baseRevenue },
             ...storedRevenueItems,
           ]
         : storedRevenueItems;
 
     return {
       ...show,
-      hasEconomics:
-        Boolean(econ) ||
-        automaticShowCostItems.some((item) => Math.abs(item.amount) >= 0.01),
+      hasEconomics: Boolean(econ?.complete),
+      hasAnyEconomics: Boolean(econ?.revenueKnown || econ?.costsKnown),
+      revenueKnown: Boolean(econ?.revenueKnown),
+      costsKnown: Boolean(econ?.costsKnown),
+      castLabel: castInfoByShow.get(show.id)?.label || "Besetzung unbekannt",
       revenue: totalRevenue,
       costs: econ?.costs || 0,
-      contribution: totalRevenue - (econ?.costs || 0),
+      contribution: econ?.complete ? totalRevenue - econ.costs : 0,
       revenueItems,
       costItems: [...automaticShowCostItems, ...manualCostItems],
     };
@@ -290,7 +330,7 @@ export default async function AnalyticsPage({
   }
 
   for (const show of showDetails) {
-    if (!show.hasEconomics || Math.abs(show.revenue) < 0.01) continue;
+    if (!show.revenueKnown || Math.abs(show.revenue) < 0.01) continue;
 
     const rawEconomics = economicsRowsByShow.get(show.id);
     const rawRevenueItems = Array.isArray(rawEconomics?.revenue_items)
@@ -314,7 +354,8 @@ export default async function AnalyticsPage({
     const baseRevenue = storedTotal - itemSum;
 
     if (Math.abs(baseRevenue) >= 0.01) {
-      addRevenueDetail("Gage / Künstleranteil", show, "Gage / Künstleranteil", baseRevenue);
+      const baseLabel = show.is_self_organized ? "Ticketing / Verkauf" : "Gage / Künstleranteil";
+      addRevenueDetail(baseLabel, show, baseLabel, baseRevenue);
     }
 
     for (const item of itemValues) {
@@ -337,7 +378,7 @@ export default async function AnalyticsPage({
 
   const revenueCategoryMax = Math.max(1, ...revenueDetails.map((item) => item.amount));
   const revenueShows = showDetails
-    .filter((show) => show.hasEconomics && Math.abs(show.revenue) >= 0.01)
+    .filter((show) => show.revenueKnown)
     .sort((a, b) => b.revenue - a.revenue);
   const topRevenueShow = revenueShows[0] || null;
   const avgRevenuePerShow = revenueShows.length ? totalRevenue / revenueShows.length : 0;
@@ -369,6 +410,10 @@ export default async function AnalyticsPage({
     accommodation: "Übernachtung",
     musician: "Musiker / Begleitung",
     tech: "Technik",
+    venue_rent: "Raummiete",
+    ticket_fees: "Ticketgebühren",
+    gema: "GEMA",
+    advertising: "Werbung",
     catering: "Verpflegung",
     promo: "Promo / Druck",
     shipping: "Versand / Porto",
@@ -447,7 +492,7 @@ export default async function AnalyticsPage({
   }>();
 
   for (const show of showDetails) {
-    if (!show.hasEconomics) continue;
+    if (!show.costsKnown) continue;
     for (const item of show.costItems) {
       if (!item.amount) continue;
       const category = variableCostCategory(item);
@@ -480,7 +525,7 @@ export default async function AnalyticsPage({
     .sort((a, b) => b.amount - a.amount);
 
   const variableCostMax = Math.max(1, ...variableCostDetails.map((item) => item.amount));
-  const contributionMargin = totalRevenue > 0 ? contribution / totalRevenue : 0;
+  const contributionMargin = completeRevenue > 0 ? contribution / completeRevenue : 0;
   const breakEvenRevenue = contributionMargin > 0 ? fixedCostsForYear / contributionMargin : 0;
   const breakEvenProgress = fixedCostsForYear > 0 ? Math.max(0, contribution / fixedCostsForYear) : 0;
   const contributionGap = Math.max(0, fixedCostsForYear - contribution);
@@ -490,6 +535,10 @@ export default async function AnalyticsPage({
     name: string;
     played: number;
     evaluated: number;
+    revenueCount: number;
+    costCount: number;
+    completeRevenue: number;
+    completeCosts: number;
     revenue: number;
     costs: number;
     contribution: number;
@@ -499,14 +548,16 @@ export default async function AnalyticsPage({
   for (const show of showDetails) {
     const name = show.program?.trim() || "Ohne Programm";
     const current = programmeMap.get(name) || {
-      name, played: 0, evaluated: 0, revenue: 0, costs: 0, contribution: 0, shows: [],
+      name, played: 0, evaluated: 0, revenueCount: 0, costCount: 0, completeRevenue: 0, completeCosts: 0, revenue: 0, costs: 0, contribution: 0, shows: [],
     };
     current.played += 1;
     current.shows.push(show);
+    if (show.revenueKnown) { current.revenueCount += 1; current.revenue += show.revenue; }
+    if (show.costsKnown) { current.costCount += 1; current.costs += show.costs; }
     if (show.hasEconomics) {
       current.evaluated += 1;
-      current.revenue += show.revenue;
-      current.costs += show.costs;
+      current.completeRevenue += show.revenue;
+      current.completeCosts += show.costs;
       current.contribution += show.contribution;
     }
     programmeMap.set(name, current);
@@ -515,7 +566,7 @@ export default async function AnalyticsPage({
   const programmeDetails = Array.from(programmeMap.values())
     .map((programme) => ({
       ...programme,
-      avgRevenue: programme.evaluated ? programme.revenue / programme.evaluated : 0,
+      avgRevenue: programme.revenueCount ? programme.revenue / programme.revenueCount : 0,
       avgContribution: programme.evaluated ? programme.contribution / programme.evaluated : 0,
     }))
     .sort((a, b) => b.contribution - a.contribution);
@@ -525,6 +576,10 @@ export default async function AnalyticsPage({
     city: string;
     played: number;
     evaluated: number;
+    revenueCount: number;
+    costCount: number;
+    completeRevenue: number;
+    completeCosts: number;
     revenue: number;
     costs: number;
     contribution: number;
@@ -540,6 +595,10 @@ export default async function AnalyticsPage({
       city,
       played: 0,
       evaluated: 0,
+      revenueCount: 0,
+      costCount: 0,
+      completeRevenue: 0,
+      completeCosts: 0,
       revenue: 0,
       costs: 0,
       contribution: 0,
@@ -549,10 +608,12 @@ export default async function AnalyticsPage({
     current.played += 1;
     current.shows.push(show);
 
+    if (show.revenueKnown) { current.revenueCount += 1; current.revenue += show.revenue; }
+    if (show.costsKnown) { current.costCount += 1; current.costs += show.costs; }
     if (show.hasEconomics) {
       current.evaluated += 1;
-      current.revenue += show.revenue;
-      current.costs += show.costs;
+      current.completeRevenue += show.revenue;
+      current.completeCosts += show.costs;
       current.contribution += show.contribution;
     }
 
@@ -562,7 +623,7 @@ export default async function AnalyticsPage({
   const locationDetails = Array.from(locationMap.values())
     .map((location) => ({
       ...location,
-      avgRevenue: location.evaluated ? location.revenue / location.evaluated : 0,
+      avgRevenue: location.revenueCount ? location.revenue / location.revenueCount : 0,
       avgContribution: location.evaluated ? location.contribution / location.evaluated : 0,
     }))
     .sort((a, b) => b.contribution - a.contribution);
@@ -586,7 +647,7 @@ export default async function AnalyticsPage({
     });
     if (error) throw new Error(error.message);
     revalidatePath("/admin/analytics");
-    redirect(`/admin/analytics?year=${selectedYear}&view=fixed-costs&saved=1`);
+    redirect(fixedCostSavedHref);
   }
 
   async function updateFixedCost(formData: FormData) {
@@ -613,7 +674,7 @@ export default async function AnalyticsPage({
 
     if (error) throw new Error(error.message);
     revalidatePath("/admin/analytics");
-    redirect(`/admin/analytics?year=${selectedYear}&view=fixed-costs&saved=1`);
+    redirect(fixedCostSavedHref);
   }
 
   async function changeFixedCostFrom(formData: FormData) {
@@ -685,7 +746,7 @@ export default async function AnalyticsPage({
     }
 
     revalidatePath("/admin/analytics");
-    redirect(`/admin/analytics?year=${selectedYear}&view=fixed-costs&saved=1`);
+    redirect(fixedCostSavedHref);
   }
 
   async function deleteFixedCost(formData: FormData) {
@@ -695,7 +756,7 @@ export default async function AnalyticsPage({
     const { error } = await supabaseAdmin.schema("booking").from("fixed_costs").delete().eq("id", id);
     if (error) throw new Error(error.message);
     revalidatePath("/admin/analytics");
-    redirect(`/admin/analytics?year=${selectedYear}&view=fixed-costs`);
+    redirect(fixedCostHref);
   }
 
   return (
@@ -714,40 +775,47 @@ export default async function AnalyticsPage({
             </p>
           </div>
 
-          <form className="flex items-center gap-2">
-            <input type="hidden" name="view" value={currentView} />
-            <select
-              name="year"
-              defaultValue={selectedYear}
-              className="rounded-full border border-[#ded9cc] bg-white px-4 py-2.5 text-sm font-bold shadow-sm outline-none"
-            >
-              {[currentYear - 2, currentYear - 1, currentYear, currentYear + 1, currentYear + 2].map((year) => (
-                <option key={year} value={year}>{year}</option>
-              ))}
-            </select>
-            <button className="rounded-full bg-[#20201d] px-5 py-2.5 text-sm font-black text-white">
-              Anzeigen
-            </button>
-          </form>
         </header>
 
+        <form key={`${selectedYear}|${selectedProgram}|${selectedCast}|${selectedEventType}`} method="get" action="/admin/analytics" className="rounded-[24px] border border-[#e2ddd1] bg-white p-4 shadow-sm">
+          <input type="hidden" name="view" value={currentView} />
+          <div className="grid items-end gap-3 sm:grid-cols-2 xl:grid-cols-[.65fr_1.4fr_1.3fr_1.2fr_auto]">
+            <AnalyticsFilter label="Jahr" name="year" value={String(selectedYear)} options={Array.from(new Set([currentYear - 2, currentYear - 1, currentYear, currentYear + 1, currentYear + 2, selectedYear])).sort((a,b) => a-b).map((year): [string, string] => [String(year),String(year)])} />
+            <AnalyticsFilter label="Programm / Format" name="program" value={selectedProgram} options={[["", "Alle Programme / Formate"], ...programmeChoices, ["missing", "Ohne Programm"]]} />
+            <AnalyticsFilter label="Besetzung" name="cast" value={selectedCast} options={[["", "Alle Besetzungen"], ["solo", "Sonja solo"], ["without-markus", "Ohne Markus"], ["group", "Mit weiteren Mitwirkenden"], ...personChoices.map(([key, name]): [string,string] => [key, `Mit ${name}`]), ["unknown", "Besetzung unbekannt"]]} />
+            <AnalyticsFilter label="Veranstaltungsart" name="eventType" value={selectedEventType} options={[["", "Alle Veranstaltungen"], ["self", "Eigenveranstaltung"], ["guest", "Fremdveranstaltung"]]} />
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="submit" className="rounded-full bg-[#20201d] px-5 py-2.5 text-sm font-black text-white">Anzeigen</button>
+              {segmentFiltered && <Link href={analyticsHref(currentView, {}, true)} className="rounded-full border border-[#ded9cc] px-4 py-2.5 text-sm font-bold text-zinc-600">Zurücksetzen</Link>}
+            </div>
+          </div>
+          <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-semibold text-[#77746c]">
+            <span className="font-black text-zinc-900">{shows.length} gespielte Shows {segmentFiltered ? `von ${yearShows.filter(show => isPlayedStatus(show.internal_status)).length}` : ""}</span>
+            <span>{showsWithEconomics.length} mit vollständigen Wirtschaftsdaten</span>
+            {partialEconomicsCount > 0 && <span>{partialEconomicsCount} mit unvollständigen Beträgen</span>}
+            {segmentFiltered && <span>Fixkosten beziehen sich auf das gesamte Jahr.</span>}
+          </div>
+        </form>
+        {segmentFiltered && shows.length === 0 && <div className="rounded-xl bg-[#f7f3eb] p-4 text-sm font-semibold text-zinc-600">Keine gespielte Show entspricht diesen Filtern. <Link href={analyticsHref(currentView, {}, true)} className="font-black underline">Filter zurücksetzen</Link></div>}
+
+
         <section className="grid gap-3 md:grid-cols-2 xl:grid-cols-5">
-          <Metric icon="↗" label="Umsatz" value={euro(totalRevenue)} note={`${showsWithEconomics.length} von ${shows.length} gespielten Shows mit Wirtschaftsdaten`} tone="green" />
-          <Metric icon="↓" label="Direkte Show-Kosten" value={euro(variableCosts)} note="direkt den Shows zugeordnet" />
-          <Metric icon="◎" label="Deckungsbeitrag" value={euro(contribution)} note="Umsatz − direkte Show-Kosten" tone="blue" />
-          <Metric icon="⌂" label="Fixkosten" value={fixedCostsTableMissing ? "—" : euro(fixedCostsForYear)} note={fixedCostsTableMissing ? "Migration noch ausführen" : `${fixedCosts.length} Kostenpositionen`} />
-          <Metric icon="★" label="Ergebnis" value={fixedCostsTableMissing ? "—" : euro(operatingResult)} note="Deckungsbeitrag − Fixkosten" tone={operatingResult >= 0 ? "pink" : "red"} />
+          <Metric icon="↗" label="Umsatz" value={revenueKnownShows.length ? euro(totalRevenue) : "—"} note={`${revenueKnownShows.length} von ${shows.length} mit erfasstem Umsatz`} tone="green" />
+          <Metric icon="↓" label="Direkte Show-Kosten" value={costKnownShows.length ? euro(variableCosts) : "—"} note={`${costKnownShows.length} von ${shows.length} mit erfassten Kosten`} />
+          <Metric icon="◎" label="Deckungsbeitrag" value={showsWithEconomics.length ? euro(contribution) : "—"} note={`${showsWithEconomics.length} von ${shows.length} vollständig erfasst`} tone="blue" />
+          <Metric icon="⌂" label="Fixkosten" value={fixedCostsTableMissing ? "—" : euro(fixedCostsForYear)} note={fixedCostsTableMissing ? "Migration noch ausführen" : `Gesamtes Jahr · ${fixedCosts.length} Positionen`} />
+          <Metric icon="★" label="Ergebnis" value={fixedCostsTableMissing || segmentFiltered || (shows.length > 0 && !showsWithEconomics.length) ? "—" : euro(operatingResult)} note={segmentFiltered ? "Nur für Gesamtjahr" : incompleteEconomicsCount ? "Vorläufig · Daten unvollständig" : "Deckungsbeitrag − Fixkosten"} tone={operatingResult >= 0 ? "pink" : "red"} />
         </section>
 
         <nav className="flex flex-wrap items-center gap-2 rounded-[24px] border border-[#e2ddd1] bg-white p-3 shadow-sm">
-          <ViewTab href={`/admin/analytics?year=${selectedYear}&view=overview`} active={currentView === "overview"}>Übersicht</ViewTab>
-          <ViewTab href={`/admin/analytics?year=${selectedYear}&view=shows`} active={currentView === "shows"}>Shows</ViewTab>
-          <ViewTab href={`/admin/analytics?year=${selectedYear}&view=programmes`} active={currentView === "programmes"}>Programme</ViewTab>
-          <ViewTab href={`/admin/analytics?year=${selectedYear}&view=locations`} active={currentView === "locations"}>Locations</ViewTab>
-          <ViewTab href={`/admin/analytics?year=${selectedYear}&view=revenue`} active={currentView === "revenue"}>Umsatz</ViewTab>
-          <ViewTab href={`/admin/analytics?year=${selectedYear}&view=variable-costs`} active={currentView === "variable-costs"}>Variable Kosten</ViewTab>
-          <ViewTab href={`/admin/analytics?year=${selectedYear}&view=fixed-costs`} active={currentView === "fixed-costs"}>Fixkosten</ViewTab>
-          <ViewTab href={`/admin/analytics?year=${selectedYear}&view=break-even`} active={currentView === "break-even"}>Break-even</ViewTab>
+          <ViewTab href={analyticsHref("overview")} active={currentView === "overview"}>Übersicht</ViewTab>
+          <ViewTab href={analyticsHref("shows")} active={currentView === "shows"}>Shows</ViewTab>
+          <ViewTab href={analyticsHref("programmes")} active={currentView === "programmes"}>Programme</ViewTab>
+          <ViewTab href={analyticsHref("locations")} active={currentView === "locations"}>Locations</ViewTab>
+          <ViewTab href={analyticsHref("revenue")} active={currentView === "revenue"}>Umsatz</ViewTab>
+          <ViewTab href={analyticsHref("variable-costs")} active={currentView === "variable-costs"}>Variable Kosten</ViewTab>
+          <ViewTab href={analyticsHref("fixed-costs")} active={currentView === "fixed-costs"}>Fixkosten</ViewTab>
+          <ViewTab href={analyticsHref("break-even")} active={currentView === "break-even"}>Break-even</ViewTab>
           {params.saved === "1" && (
             <span className="ml-auto rounded-full bg-[#dff2b3] px-3 py-2 text-xs font-black text-[#547000]">
               ✓ Gespeichert
@@ -759,7 +827,7 @@ export default async function AnalyticsPage({
           <>
         <section id="break-even" className="grid gap-5 xl:grid-cols-[1.45fr_.85fr]">
           <Card>
-            <SectionHeader eyebrow="Jahresverlauf" title={`Umsatz & Kosten ${selectedYear}`} note="Nur vorhandene Wirtschaftsdaten – keine Schätzwerte." />
+            <SectionHeader eyebrow="Jahresverlauf" title={`Umsatz & Kosten ${selectedYear}`} note="Erfasste Einnahmen und Kosten. Fehlende Beträge werden nicht geschätzt." />
             <div className="mt-8 grid grid-cols-[64px_1fr] gap-3">
               <div className="relative h-56">
                 {yAxisTicks.map((tick, index) => (
@@ -796,11 +864,11 @@ export default async function AnalyticsPage({
                           className="bg-[#d7d7d2] hover:brightness-95 hover:ring-2 hover:ring-[#b9b9b3]/50"
                           title={`Direkte Show-Kosten · ${item.label} ${selectedYear}: ${euro(item.costs)}`}
                         />
-                        <Bar
+                        {!segmentFiltered && <Bar
                           height={(item.fixedCosts / maxMonthly) * 100}
                           className="bg-[#eadfc8] hover:brightness-95 hover:ring-2 hover:ring-[#d7c9ad]/50"
                           title={`Fixkosten · ${item.label} ${selectedYear}: ${euro(item.fixedCosts)} · anteilig für diesen Monat`}
-                        />
+                        />}
                       </div>
                     ))}
                   </div>
@@ -818,26 +886,27 @@ export default async function AnalyticsPage({
             <div className="mt-5 flex gap-5 text-xs font-semibold text-[#6f6c65]">
               <Legend colorClass="bg-[#dbe76e]">Umsatz</Legend>
               <Legend colorClass="bg-[#d7d7d2]">direkte Kosten</Legend>
-              <Legend colorClass="bg-[#eadfc8]">Fixkosten anteilig</Legend>
+              {!segmentFiltered && <Legend colorClass="bg-[#eadfc8]">Fixkosten anteilig</Legend>}
             </div>
           </Card>
 
           <div className="space-y-6">
             <Card className="bg-[#fffde9]">
+              {segmentFiltered ? <><SectionHeader eyebrow="Deckungsbeitrag" title={showsWithEconomics.length ? euro(contribution) : "Noch nicht berechenbar"} note="Nur Shows mit vollständig erfassten Einnahmen und direkten Kosten. Jahresfixkosten werden nicht einzelnen Formaten zugeteilt." /><Link href={analyticsHref("break-even", {}, true)} className="mt-4 inline-flex rounded-full border border-[#ded9cc] bg-white px-4 py-2 text-sm font-black">Break-even fürs gesamte Jahr →</Link></> : <>
               <SectionHeader
                 eyebrow="Break-even"
-                title={fixedCostsTableMissing ? "Fixkosten fehlen noch" : fixedCostsForYear <= 0 ? "Fixkosten erfassen" : contribution >= fixedCostsForYear ? "✓ Break-even erreicht" : "Noch nicht erreicht"}
-                note="Vom Umsatz bis zur Deckung der Fixkosten."
+                title={fixedCostsTableMissing ? "Fixkosten fehlen noch" : fixedCostsForYear <= 0 ? "Fixkosten erfassen" : incompleteEconomicsCount ? "Vorläufiger Break-even" : contribution >= fixedCostsForYear ? "✓ Break-even erreicht" : "Noch nicht erreicht"}
+                note="Nur vollständig erfasste Shows fließen in den Deckungsbeitrag ein."
               />
               {!fixedCostsTableMissing && fixedCostsForYear > 0 && (
                 <div className="mt-6 space-y-3">
                   <div className="flex items-center justify-between border-b border-[#e8e1cd] pb-2 text-sm">
                     <span className="text-[#77746c]">Umsatz</span>
-                    <span className="font-black">{euro(totalRevenue)}</span>
+                    <span className="font-black">{euro(completeRevenue)}</span>
                   </div>
                   <div className="flex items-center justify-between border-b border-[#e8e1cd] pb-2 text-sm">
                     <span className="text-[#77746c]">− variable Showkosten</span>
-                    <span className="font-black">{euro(variableCosts)}</span>
+                    <span className="font-black">{euro(completeCosts)}</span>
                   </div>
                   <div className="flex items-center justify-between border-b border-[#d8d1bc] pb-3 text-sm">
                     <span className="font-bold">= Deckungsbeitrag</span>
@@ -862,10 +931,11 @@ export default async function AnalyticsPage({
                   </div>
                 </div>
               )}
+              </>}
             </Card>
 
             <Card>
-              <SectionHeader eyebrow="Datenbasis · IST" title={`${shows.length} gespielte Shows in ${selectedYear}`} note={`${showsWithEconomics.length} davon haben Wirtschaftsdaten.`} />
+              <SectionHeader eyebrow="Datenbasis · IST" title={`${shows.length} gespielte Shows in ${selectedYear}`} note={`${showsWithEconomics.length} davon haben vollständige Wirtschaftsdaten.`} />
               {cancelledShows.length > 0 && (
                 <div className="mt-4 inline-flex rounded-full bg-[#f4dddd] px-3 py-1.5 text-xs font-black text-[#8b3535]">
                   {cancelledShows.length} {cancelledShows.length === 1 ? "Show abgesagt" : "Shows abgesagt"} · nicht in der Auswertung
@@ -976,7 +1046,7 @@ export default async function AnalyticsPage({
                         <div className="mt-1 text-lg font-black">{editingFixedCost.name}</div>
                       </div>
                       <Link
-                        href={`/admin/analytics?year=${selectedYear}&view=fixed-costs`}
+                        href={analyticsHref("fixed-costs")}
                         className="text-sm font-bold text-[#6f6c65] hover:underline"
                       >
                         Abbrechen
@@ -1068,7 +1138,7 @@ export default async function AnalyticsPage({
 
                       <div className="flex items-center gap-2">
                         <a
-                          href={`/admin/analytics?year=${selectedYear}&view=fixed-costs`}
+                          href={analyticsHref("fixed-costs")}
                           className="rounded-xl border border-[#d9d4c9] bg-white px-4 py-3 text-sm font-black text-[#555149] hover:bg-[#f7f5ef]"
                         >
                           Abbrechen
@@ -1116,7 +1186,7 @@ export default async function AnalyticsPage({
                           <td className="px-3 py-2.5 text-right">
                             <div className="flex items-center justify-end gap-1">
                               <Link
-                                href={`/admin/analytics?year=${selectedYear}&view=fixed-costs&edit=${item.id}&fixedCostLimit=${fixedCostLimit}`}
+                                href={analyticsHref("fixed-costs", { edit: item.id, fixedCostLimit })}
                                 className="rounded-lg px-2.5 py-1.5 text-xs font-bold text-[#4f5149] hover:bg-[#f2efe7]"
                               >
                                 Bearbeiten
@@ -1145,14 +1215,14 @@ export default async function AnalyticsPage({
                     <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
                       {fixedCostLimit < fixedCosts.length ? (
                         <Link
-                          href={`/admin/analytics?year=${selectedYear}&view=fixed-costs&fixedCostLimit=${Math.min(fixedCostLimit + 10, fixedCosts.length)}`}
+                          href={analyticsHref("fixed-costs", { fixedCostLimit: Math.min(fixedCostLimit + 10, fixedCosts.length) })}
                           className="rounded-full border border-[#ddd7ca] bg-white px-5 py-2.5 text-sm font-black transition hover:border-[#c9d65c] hover:bg-[#faf8f2]"
                         >
                           Weitere Fixkosten anzeigen ({fixedCosts.length - fixedCostLimit})
                         </Link>
                       ) : (
                         <Link
-                          href={`/admin/analytics?year=${selectedYear}&view=fixed-costs`}
+                          href={analyticsHref("fixed-costs")}
                           className="rounded-full border border-[#ddd7ca] bg-white px-5 py-2.5 text-sm font-black transition hover:border-[#c9d65c] hover:bg-[#faf8f2]"
                         >
                           Weniger anzeigen
@@ -1348,9 +1418,9 @@ export default async function AnalyticsPage({
                   {revenueShows.length > 10 && (
                     <div className="mt-5">
                       {revenueLimit < revenueShows.length ? (
-                        <Link href={`/admin/analytics?year=${selectedYear}&view=revenue&revenueLimit=${Math.min(revenueLimit + 10, revenueShows.length)}`} className="rounded-full border border-[#ddd7ca] bg-white px-5 py-2.5 text-sm font-black">Weitere Umsätze anzeigen ({revenueShows.length - revenueLimit})</Link>
+                        <Link href={analyticsHref("revenue", { revenueLimit: Math.min(revenueLimit + 10, revenueShows.length) })} className="rounded-full border border-[#ddd7ca] bg-white px-5 py-2.5 text-sm font-black">Weitere Umsätze anzeigen ({revenueShows.length - revenueLimit})</Link>
                       ) : (
-                        <Link href={`/admin/analytics?year=${selectedYear}&view=revenue`} className="rounded-full border border-[#ddd7ca] bg-white px-5 py-2.5 text-sm font-black">Weniger anzeigen</Link>
+                        <Link href={analyticsHref("revenue")} className="rounded-full border border-[#ddd7ca] bg-white px-5 py-2.5 text-sm font-black">Weniger anzeigen</Link>
                       )}
                     </div>
                   )}
@@ -1376,17 +1446,17 @@ export default async function AnalyticsPage({
               <div className="rounded-2xl bg-[#faf8f2] p-5">
                 <div className="text-[11px] font-black uppercase tracking-[.12em] text-[#9a978f]">Variable Kosten gesamt</div>
                 <div className="mt-2 text-2xl font-black">{euro(variableCosts)}</div>
-                <div className="mt-2 text-xs text-[#88857d]">{showsWithEconomics.length} Shows mit Wirtschaftsdaten</div>
+                <div className="mt-2 text-xs text-[#88857d]">{costKnownShows.length} Shows mit erfassten Kosten</div>
               </div>
               <div className="rounded-2xl bg-[#faf8f2] p-5">
-                <div className="text-[11px] font-black uppercase tracking-[.12em] text-[#9a978f]">Kostenquote</div>
-                <div className="mt-2 text-2xl font-black">{totalRevenue ? `${((variableCosts / totalRevenue) * 100).toLocaleString("de-DE", { minimumFractionDigits: 1, maximumFractionDigits: 1 })} %` : "—"}</div>
+                <div className="text-[11px] font-black uppercase tracking-[.12em] text-[#9a978f]">Kostenquote (vollständige Shows)</div>
+                <div className="mt-2 text-2xl font-black">{completeRevenue ? `${((completeCosts / completeRevenue) * 100).toLocaleString("de-DE", { minimumFractionDigits: 1, maximumFractionDigits: 1 })} %` : "—"}</div>
                 <div className="mt-2 text-xs text-[#88857d]">Anteil der direkten Kosten am Umsatz</div>
               </div>
               <div className="rounded-2xl bg-[#faf8f2] p-5">
-                <div className="text-[11px] font-black uppercase tracking-[.12em] text-[#9a978f]">Ø je ausgewerteter Show</div>
-                <div className="mt-2 text-2xl font-black">{showsWithEconomics.length ? euro(variableCosts / showsWithEconomics.length) : "—"}</div>
-                <div className="mt-2 text-xs text-[#88857d]">über alle Shows mit Wirtschaftsdaten</div>
+                <div className="text-[11px] font-black uppercase tracking-[.12em] text-[#9a978f]">Ø je Show mit Kosten</div>
+                <div className="mt-2 text-2xl font-black">{costKnownShows.length ? euro(variableCosts / costKnownShows.length) : "—"}</div>
+                <div className="mt-2 text-xs text-[#88857d]">über Shows mit erfassten Kosten</div>
               </div>
             </div>
 
@@ -1456,7 +1526,8 @@ export default async function AnalyticsPage({
           </Card>
         )}
 
-        {currentView === "break-even" && (
+        {currentView === "break-even" && segmentFiltered && <Card><SectionHeader eyebrow="Break-even" title="Break-even für das gesamte Jahr" note="Einzelnen Programmen und Besetzungen werden keine pauschalen Jahresfixkosten zugerechnet." /><Link href={analyticsHref("break-even", {}, true)} className="mt-5 inline-flex rounded-full bg-[#20201d] px-5 py-2.5 text-sm font-black text-white">Gesamtjahr anzeigen</Link></Card>}
+        {currentView === "break-even" && !segmentFiltered && (
           <div className="space-y-5">
             <Card>
               <SectionHeader
@@ -1479,7 +1550,7 @@ export default async function AnalyticsPage({
                 <div className="rounded-2xl bg-[#faf8f2] p-5">
                   <div className="text-[11px] font-black uppercase tracking-[.12em] text-[#9a978f]">Noch zu decken</div>
                   <div className="mt-2 text-2xl font-black">{contributionGap > 0 ? euro(contributionGap) : euro(0)}</div>
-                  <div className="mt-2 text-xs text-[#88857d]">{contribution >= fixedCostsForYear && fixedCostsForYear > 0 ? "Break-even erreicht" : "bis zum Break-even"}</div>
+                  <div className="mt-2 text-xs text-[#88857d]">{incompleteEconomicsCount ? "Vorläufig · Daten unvollständig" : contribution >= fixedCostsForYear && fixedCostsForYear > 0 ? "Break-even erreicht" : "bis zum Break-even"}</div>
                 </div>
                 <div className="rounded-2xl bg-[#faf8f2] p-5">
                   <div className="text-[11px] font-black uppercase tracking-[.12em] text-[#9a978f]">Deckungsgrad</div>
@@ -1521,7 +1592,7 @@ export default async function AnalyticsPage({
                 <div className="mt-6 grid gap-4 sm:grid-cols-2">
                   <div className="rounded-2xl bg-[#faf8f2] p-5">
                     <div className="text-xs font-bold text-[#88857d]">DB-Marge</div>
-                    <div className="mt-2 text-2xl font-black">{totalRevenue > 0 ? `${(contributionMargin * 100).toLocaleString("de-DE", { maximumFractionDigits: 1 })} %` : "—"}</div>
+                    <div className="mt-2 text-2xl font-black">{completeRevenue > 0 ? `${(contributionMargin * 100).toLocaleString("de-DE", { maximumFractionDigits: 1 })} %` : "—"}</div>
                     <div className="mt-2 text-xs text-[#88857d]">vom Umsatz bleibt nach direkten Kosten</div>
                   </div>
                   <div className="rounded-2xl bg-[#faf8f2] p-5">
@@ -1536,8 +1607,8 @@ export default async function AnalyticsPage({
             <Card className="bg-[#fffde9]">
               <SectionHeader
                 eyebrow="Einordnung"
-                title={fixedCostsForYear <= 0 ? "Fixkosten fehlen" : contribution >= fixedCostsForYear ? "✓ Break-even erreicht" : `${euro(contributionGap)} Deckungsbeitrag fehlen noch`}
-                note={shows.length !== showsWithEconomics.length ? `Achtung: ${shows.length - showsWithEconomics.length} gespielte ${shows.length - showsWithEconomics.length === 1 ? "Show hat" : "Shows haben"} noch keine Wirtschaftsdaten. Die Break-even-Aussage ist deshalb noch unvollständig.` : "Alle gespielten Shows des Jahres sind wirtschaftlich erfasst."}
+                title={fixedCostsForYear <= 0 ? "Fixkosten fehlen" : incompleteEconomicsCount ? "Vorläufige Einordnung" : contribution >= fixedCostsForYear ? "✓ Break-even erreicht" : `${euro(contributionGap)} Deckungsbeitrag fehlen noch`}
+                note={shows.length !== showsWithEconomics.length ? `Achtung: ${shows.length - showsWithEconomics.length} gespielte ${shows.length - showsWithEconomics.length === 1 ? "Show hat" : "Shows haben"} noch keine vollständigen Wirtschaftsdaten. Die Break-even-Aussage ist deshalb noch unvollständig.` : "Alle gespielten Shows des Jahres sind wirtschaftlich erfasst."}
               />
             </Card>
           </div>
@@ -1561,6 +1632,7 @@ export default async function AnalyticsPage({
                 </div>
 
                 <div>
+                  {!showDetails.length && <div className="px-3 py-10 text-center text-sm font-semibold text-[#88857d]">Keine gespielten Shows für diese Auswahl.</div>}
                   {showDetails.slice(0, showLimit).map((show) => (
                     <details key={show.id} className="group border-b border-[#eee9df] last:border-0">
                       <summary className="grid cursor-pointer list-none grid-cols-[95px_1.25fr_1fr_135px_150px_170px_42px] items-center px-3 transition hover:bg-[#faf8f2] [&::-webkit-details-marker]:hidden">
@@ -1568,10 +1640,11 @@ export default async function AnalyticsPage({
                         <div className="py-4">
                           <div className="font-black">{show.venue || "Location offen"}</div>
                           <div className="mt-1 text-xs text-[#88857d]">{show.city || ""}</div>
+                          <div className="mt-1 text-xs font-semibold text-[#77746c]">{show.castLabel}</div>
                         </div>
                         <div className="py-4 text-sm">{show.program || "—"}</div>
-                        <div className="py-4 text-right font-semibold">{show.hasEconomics ? euro(show.revenue) : "—"}</div>
-                        <div className="py-4 text-right font-semibold">{show.hasEconomics ? euro(show.costs) : "—"}</div>
+                        <div className="py-4 text-right font-semibold">{show.revenueKnown ? euro(show.revenue) : "—"}</div>
+                        <div className="py-4 text-right font-semibold">{show.costsKnown ? euro(show.costs) : "—"}</div>
                         <div className="py-4 text-right">
                           {show.hasEconomics ? (
                             <span className={`inline-flex rounded-full px-3 py-1 text-sm font-black ${show.contribution >= 0 ? "bg-[#e7f1c8] text-[#425300]" : "bg-[#f6dddd] text-[#8b3535]"}`}>
@@ -1585,17 +1658,17 @@ export default async function AnalyticsPage({
                       </summary>
 
                       <div className="border-t border-[#eee9df] bg-[#faf8f2] px-5 py-5">
-                        {show.hasEconomics ? (
+                        {show.hasAnyEconomics ? (
                           <div className="grid gap-6 md:grid-cols-[1fr_1.35fr_1fr_auto] md:items-start">
                             <EconomicBreakdown
                               label="Umsatz"
-                              total={show.revenue}
+                              total={show.revenueKnown ? show.revenue : null}
                               items={show.revenueItems}
                               fallbackLabel="Gesamtumsatz"
                             />
                             <EconomicBreakdown
                               label="Direkte Kosten"
-                              total={show.costs}
+                              total={show.costsKnown ? show.costs : null}
                               items={show.costItems}
                               fallbackLabel="Direkte Show-Kosten"
                             />
@@ -1603,10 +1676,10 @@ export default async function AnalyticsPage({
                               <div className="text-[11px] font-black uppercase tracking-[.12em] text-[#9a978f]">Deckungsbeitrag</div>
                               <div className="mt-2">
                                 <span className={`inline-flex rounded-full px-3 py-1.5 text-base font-black ${show.contribution >= 0 ? "bg-[#e7f1c8] text-[#425300]" : "bg-[#f6dddd] text-[#8b3535]"}`}>
-                                  {euro(show.contribution)}
+                                  {show.hasEconomics ? euro(show.contribution) : "—"}
                                 </span>
                               </div>
-                              <div className="mt-2 text-xs text-[#88857d]">Umsatz − direkte Show-Kosten</div>
+                              <div className="mt-2 text-xs text-[#88857d]">{show.hasEconomics ? "Umsatz − direkte Show-Kosten" : "Einnahmen oder Kosten fehlen"}</div>
                             </div>
                             <div className="md:text-right">
                               <Link href={`/admin/shows/${show.id}`} className="inline-flex rounded-full border border-[#ddd7ca] bg-white px-4 py-2 text-sm font-black transition hover:border-[#c9d65c]">
@@ -1636,14 +1709,14 @@ export default async function AnalyticsPage({
               <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
                 {showLimit < showDetails.length ? (
                   <Link
-                    href={`/admin/analytics?year=${selectedYear}&view=shows&showLimit=${Math.min(showLimit + 10, showDetails.length)}`}
+                    href={analyticsHref("shows", { showLimit: Math.min(showLimit + 10, showDetails.length) })}
                     className="rounded-full border border-[#ddd7ca] bg-white px-5 py-2.5 text-sm font-black transition hover:border-[#c9d65c] hover:bg-[#faf8f2]"
                   >
                     Weitere Shows anzeigen ({showDetails.length - showLimit})
                   </Link>
                 ) : (
                   <Link
-                    href={`/admin/analytics?year=${selectedYear}&view=shows`}
+                    href={analyticsHref("shows")}
                     className="rounded-full border border-[#ddd7ca] bg-white px-5 py-2.5 text-sm font-black transition hover:border-[#c9d65c] hover:bg-[#faf8f2]"
                   >
                     Weniger anzeigen
@@ -1705,8 +1778,8 @@ export default async function AnalyticsPage({
                     <summary className="grid cursor-pointer list-none grid-cols-[1.45fr_100px_145px_145px_160px_175px_42px] items-center px-3 transition hover:bg-[#faf8f2] [&::-webkit-details-marker]:hidden">
                       <div className="py-4"><div className="font-black">{programme.name}</div></div>
                       <div className="py-4 text-right font-semibold">{programme.evaluated} / {programme.played}</div>
-                      <div className="py-4 text-right font-semibold">{programme.evaluated ? euro(programme.revenue) : "—"}</div>
-                      <div className="py-4 text-right font-semibold">{programme.evaluated ? euro(programme.avgRevenue) : "—"}</div>
+                      <div className="py-4 text-right font-semibold">{programme.revenueCount ? euro(programme.revenue) : "—"}</div>
+                      <div className="py-4 text-right font-semibold">{programme.revenueCount ? euro(programme.avgRevenue) : "—"}</div>
                       <div className="py-4 text-right">{programme.evaluated ? <span className={`inline-flex rounded-full px-3 py-1 text-sm font-black ${programme.contribution >= 0 ? "bg-[#e7f1c8] text-[#425300]" : "bg-[#f6dddd] text-[#8b3535]"}`}>{euro(programme.contribution)}</span> : "—"}</div>
                       <div className="py-4 text-right font-black">{programme.evaluated ? euro(programme.avgContribution) : "—"}</div>
                       <div className="flex justify-end py-4"><span className="flex h-8 w-8 items-center justify-center text-lg font-black text-[#77736b] transition group-open:rotate-180">⌄</span></div>
@@ -1715,15 +1788,15 @@ export default async function AnalyticsPage({
                       <div className="grid gap-10 md:grid-cols-[.75fr_1.6fr]">
                         <div>
                           <div className="text-[11px] font-black uppercase tracking-[.12em] text-[#9a978f]">Direkte Show-Kosten</div>
-                          <div className="mt-2 text-xl font-black">{programme.evaluated ? euro(programme.costs) : "—"}</div>
-                          <div className="mt-2 text-xs text-[#88857d]">{programme.evaluated && programme.revenue ? `${((programme.costs / programme.revenue) * 100).toLocaleString("de-DE", { minimumFractionDigits: 1, maximumFractionDigits: 1 })} % vom Umsatz` : "Noch keine Wirtschaftsdaten"}</div>
+                          <div className="mt-2 text-xl font-black">{programme.costCount ? euro(programme.costs) : "—"}</div>
+                          <div className="mt-2 text-xs text-[#88857d]">{programme.evaluated && programme.completeRevenue ? `${((programme.completeCosts / programme.completeRevenue) * 100).toLocaleString("de-DE", { minimumFractionDigits: 1, maximumFractionDigits: 1 })} % vom Umsatz` : "Noch keine Wirtschaftsdaten"}</div>
                         </div>
                         <div>
                           <div className="text-[11px] font-black uppercase tracking-[.12em] text-[#9a978f]">Shows im Programm</div>
                           <div className="mt-3 space-y-2">
                             {programme.shows.map((show) => (
                               <div key={show.id} className="flex items-center justify-between gap-4 text-xs">
-                                <div className="min-w-0"><Link href={`/admin/shows/${show.id}`} className="font-bold underline decoration-[#c9d65c] decoration-2 underline-offset-2">{formatDate(show.show_date)} · {show.venue || "Location offen"}</Link>{!show.hasEconomics && <span className="ml-2 text-[#9a978f]">Wirtschaftsdaten fehlen</span>}</div>
+                                <div className="min-w-0"><Link href={`/admin/shows/${show.id}`} className="font-bold underline decoration-[#c9d65c] decoration-2 underline-offset-2">{formatDate(show.show_date)} · {show.venue || "Location offen"}</Link>{!show.hasEconomics && <span className="ml-2 text-[#9a978f]">Wirtschaftsdaten unvollständig</span>}</div>
                                 <span className="shrink-0 font-black">{show.hasEconomics ? euro(show.contribution) : "—"}</span>
                               </div>
                             ))}
@@ -1768,8 +1841,8 @@ export default async function AnalyticsPage({
                             {location.city && <div className="mt-1 text-xs text-[#88857d]">{location.city}</div>}
                           </div>
                           <div className="py-4 text-right font-semibold">{location.evaluated} / {location.played}</div>
-                          <div className="py-4 text-right font-semibold">{location.evaluated ? euro(location.revenue) : "—"}</div>
-                          <div className="py-4 text-right font-semibold">{location.evaluated ? euro(location.avgRevenue) : "—"}</div>
+                          <div className="py-4 text-right font-semibold">{location.revenueCount ? euro(location.revenue) : "—"}</div>
+                          <div className="py-4 text-right font-semibold">{location.revenueCount ? euro(location.avgRevenue) : "—"}</div>
                           <div className="py-4 text-right">
                             {location.evaluated ? (
                               <span className={`inline-flex rounded-full px-3 py-1 text-sm font-black ${location.contribution >= 0 ? "bg-[#e7f1c8] text-[#425300]" : "bg-[#f6dddd] text-[#8b3535]"}`}>
@@ -1787,10 +1860,10 @@ export default async function AnalyticsPage({
                           <div className="grid gap-10 md:grid-cols-[.75fr_1.6fr]">
                             <div>
                               <div className="text-[11px] font-black uppercase tracking-[.12em] text-[#9a978f]">Direkte Show-Kosten</div>
-                              <div className="mt-2 text-xl font-black">{location.evaluated ? euro(location.costs) : "—"}</div>
+                              <div className="mt-2 text-xl font-black">{location.costCount ? euro(location.costs) : "—"}</div>
                               <div className="mt-2 text-xs text-[#88857d]">
-                                {location.evaluated && location.revenue
-                                  ? `${((location.costs / location.revenue) * 100).toLocaleString("de-DE", { minimumFractionDigits: 1, maximumFractionDigits: 1 })} % vom Umsatz`
+                                {location.evaluated && location.completeRevenue
+                                  ? `${((location.completeCosts / location.completeRevenue) * 100).toLocaleString("de-DE", { minimumFractionDigits: 1, maximumFractionDigits: 1 })} % vom Umsatz`
                                   : "Noch keine Wirtschaftsdaten"}
                               </div>
                             </div>
@@ -1804,7 +1877,7 @@ export default async function AnalyticsPage({
                                       <Link href={`/admin/shows/${show.id}`} className="font-bold underline decoration-[#c9d65c] decoration-2 underline-offset-2">
                                         {formatDate(show.show_date)} · {show.program || "Programm offen"}
                                       </Link>
-                                      {!show.hasEconomics && <span className="ml-2 text-[#9a978f]">Wirtschaftsdaten fehlen</span>}
+                                      {!show.hasEconomics && <span className="ml-2 text-[#9a978f]">Wirtschaftsdaten unvollständig</span>}
                                     </div>
                                     <span className="shrink-0 font-black">{show.hasEconomics ? euro(show.contribution) : "—"}</span>
                                   </div>
@@ -1820,14 +1893,14 @@ export default async function AnalyticsPage({
                       <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
                         {locationLimit < locationDetails.length ? (
                           <Link
-                            href={`/admin/analytics?year=${selectedYear}&view=locations&locationLimit=${Math.min(locationLimit + 10, locationDetails.length)}`}
+                            href={analyticsHref("locations", { locationLimit: Math.min(locationLimit + 10, locationDetails.length) })}
                             className="rounded-full border border-[#ddd7ca] bg-white px-5 py-2.5 text-sm font-black transition hover:border-[#c9d65c] hover:bg-[#faf8f2]"
                           >
                             Weitere Locations anzeigen ({locationDetails.length - locationLimit})
                           </Link>
                         ) : (
                           <Link
-                            href={`/admin/analytics?year=${selectedYear}&view=locations`}
+                            href={analyticsHref("locations")}
                             className="rounded-full border border-[#ddd7ca] bg-white px-5 py-2.5 text-sm font-black transition hover:border-[#c9d65c] hover:bg-[#faf8f2]"
                           >
                             Weniger anzeigen
@@ -1889,16 +1962,16 @@ function EconomicBreakdown({
   fallbackLabel,
 }: {
   label: string;
-  total: number;
+  total: number | null;
   items: { label: string; amount: number }[];
   fallbackLabel: string;
 }) {
-  const visibleItems = items.length ? items : total !== 0 ? [{ label: fallbackLabel, amount: total }] : [];
+  const visibleItems = total === null ? [] : items.length ? items : total !== 0 ? [{ label: fallbackLabel, amount: total }] : [];
 
   return (
     <div>
       <div className="text-[11px] font-black uppercase tracking-[.12em] text-[#9a978f]">{label}</div>
-      <div className="mt-1 text-xl font-black">{euro(total)}</div>
+      <div className="mt-1 text-xl font-black">{total === null ? "—" : euro(total)}</div>
       {visibleItems.length > 0 && (
         <div className="mt-3 space-y-1.5">
           {visibleItems.map((item, index) => (
@@ -1930,6 +2003,97 @@ function Legend({ colorClass, children }: { colorClass: string; children: React.
 const inputClass = "w-full rounded-xl border border-[#d9d4c7] bg-white px-4 py-3 text-sm outline-none placeholder:text-[#aaa79f] focus:border-[#aeb74f]";
 function Input(props: React.InputHTMLAttributes<HTMLInputElement>) { return <input {...props} className={`${inputClass} ${props.className || ""}`} />; }
 function Placeholder() { return <div className="mt-6 rounded-2xl border border-dashed border-[#d4cec0] bg-[#faf8f2] p-7 text-center text-sm font-semibold text-[#8b887f]">Kommt nach der wirtschaftlichen Basis.</div>; }
+
+function AnalyticsFilter({
+  label,
+  name,
+  value,
+  options,
+}: {
+  label: string;
+  name: string;
+  value: string;
+  options: [string, string][];
+}) {
+  const available = options.some(([key]) => key === value);
+
+  return (
+    <label className="grid min-w-0 gap-1.5 text-[11px] font-black uppercase tracking-wide text-[#88857d]">
+      {label}
+
+      <div className="relative">
+        <select
+          name={name}
+          defaultValue={value}
+          className="h-11 w-full min-w-0 cursor-pointer appearance-none rounded-xl border border-[#ded9cc] bg-white pl-3 pr-10 text-sm font-bold normal-case tracking-normal text-zinc-900 outline-none focus:border-[#aeb74f]"
+        >
+          {!available && (
+            <option value={value}>Auswahl aus anderem Jahr</option>
+          )}
+
+          {options.map(([key, text]) => (
+            <option key={key} value={key}>
+              {text}
+            </option>
+          ))}
+        </select>
+
+        <ChevronDown
+          size={17}
+          className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-zinc-400"
+          aria-hidden="true"
+        />
+      </div>
+    </label>
+  );
+}
+
+function programKey(value: string | null | undefined) {
+  const name = value?.trim();
+  return name ? `program:${name.toLocaleLowerCase("de-DE")}` : "missing";
+}
+
+function getAnalyticsCast(show: ShowRow, rows: CastRow[]) {
+  const names = new Map<string, string>();
+  const namedRows = rows.map(row => row.name?.trim()).filter((name): name is string => Boolean(name));
+  for (const name of namedRows) {
+    if (isShowSonja(name)) continue;
+    const display = isMarkusSchell(name) ? "Markus Schell" : name;
+    names.set(`person:${display.toLocaleLowerCase("de-DE").replace(/\s+/g, " ")}`, display);
+  }
+  // Old records may only have the legacy Markus flag. Explicit cast rows
+  // take precedence; a completely unspecified cast is not inferred as solo.
+  if (!names.size && !show.cast_confirmed && show.markus_included === true) names.set("person:markus schell", "Markus Schell");
+  const people = Array.from(names, ([key, name]) => ({ key, name }));
+  const solo = !people.length && (show.cast_confirmed === true || namedRows.some(isShowSonja));
+  return { people, solo, label: people.length ? `Mit ${people.map(person => person.name).join(" & ")}` : solo ? "Sonja solo" : "Besetzung unbekannt" };
+}
+
+function knownAmount(value: unknown): boolean {
+  return value !== undefined && value !== null && String(value).trim() !== "" && Number.isFinite(Number(value));
+}
+
+type AnalyticsQueryResult = { data: unknown[] | null; error: { message: string } | null };
+async function loadAnalyticsRows<T>(query: (from: number, to: number) => PromiseLike<AnalyticsQueryResult>): Promise<T[]> {
+  const rows: T[] = [];
+  const pageSize = 500;
+  for (let from = 0; ; from += pageSize) {
+    const { data, error } = await query(from, from + pageSize - 1);
+    if (error) throw new Error(error.message);
+    const page = (data || []) as T[];
+    rows.push(...page);
+    if (page.length < pageSize) return rows;
+  }
+}
+
+async function loadAnalyticsRelated<T>(ids: string[], query: (ids: string[], from: number, to: number) => PromiseLike<AnalyticsQueryResult>) {
+  const rows: T[] = [];
+  for (let i = 0; i < ids.length; i += 100) {
+    const batch = ids.slice(i, i + 100);
+    rows.push(...await loadAnalyticsRows<T>((from, to) => query(batch, from, to)));
+  }
+  return rows;
+}
 
 function hasEconomicData(economics: EconomicsRow) {
   const revenueItems = Array.isArray(economics.revenue_items) ? economics.revenue_items : [];

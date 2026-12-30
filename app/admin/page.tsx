@@ -63,6 +63,7 @@ export default async function AdminDashboardPage() {
         show_date,
         internal_status,
         billing_status,
+        historical_only,
         invoice_sent,
         invoice_amount,
         is_self_organized,
@@ -170,7 +171,7 @@ export default async function AdminDashboardPage() {
     );
 
   const dueAcquisition = [...todayAcquisition, ...overdueAcquisition];
-  const unlinkedShows = shows.filter((show: any) => !show.venue_id);
+  const unlinkedShows = shows.filter((show: any) => !show.venue_id && !show.historical_only);
 
   const upcomingShows = shows
     .filter((show: any) => show.show_date && show.show_date >= today)
@@ -726,6 +727,7 @@ function buildAttentionItems(
   }[] = [];
 
   for (const show of shows) {
+    if (show.historical_only) continue;
     if (
       show.show_date &&
       show.show_date < today &&

@@ -1,3 +1,4 @@
+import { isMarkusSchell, isShowSonja } from "@/app/lib/show-cast";
 import { loadShowPaymentTotals } from "@/app/lib/show-payments";
 import { berlinToday, showBilling } from "@/app/lib/show-closure";
 import { revalidatePath } from "next/cache";
@@ -55,6 +56,7 @@ export default async function ShowsPage({
     internal_status,
 
     billing_status,
+    historical_only,
     fee_model,
     fee_base_amount,
     invoice_sent,
@@ -203,6 +205,12 @@ export default async function ShowsPage({
   }
 
   const today = berlinToday();
+  const lastDate = new Date(`${today}T12:00:00Z`);
+  lastDate.setUTCDate(lastDate.getUTCDate() - 1);
+  const historicalLastDate = lastDate.toISOString().slice(0, 10);
+  const { data: historicalVenues, error: historicalVenuesError } = await supabaseAdmin
+    .from("venues").select("id,name,city,postal_code").order("name");
+  if (historicalVenuesError) throw new Error(historicalVenuesError.message);
   const pastIds = (shows ?? [])
     .filter((show) => !["option", "abgesagt"].includes(show.internal_status) &&
       ((show.show_date && show.show_date < today) || ["gespielt", "abgeschlossen"].includes(show.internal_status)))
@@ -245,7 +253,7 @@ export default async function ShowsPage({
 
       ...show,
       billing_status: billing.exempt ? "nicht_relevant" : billing.payment ? "bezahlt" : "offen",
-      closure_complete: playedShows.has(show.id) && ticketsReady && rated && billing.payment && completedEconomics.has(show.id),
+      closure_complete: playedShows.has(show.id) && (show.historical_only || (ticketsReady && rated && billing.payment && completedEconomics.has(show.id))),
       website_visible: show.website_visible && !(show.internal_status === "abgesagt" && show.show_date && show.show_date < today),
 
       linked_venue_name: linkedVenue?.name || null,
@@ -270,6 +278,9 @@ export default async function ShowsPage({
       resumeShowId={resume}
 
       createShowAction={createShowAction}
+      createHistoricalShowAction={createHistoricalShowAction}
+      historicalVenues={historicalVenues ?? []}
+      historicalLastDate={historicalLastDate}
 
       deleteShowAction={deleteShowAction}
 
@@ -322,6 +333,102 @@ async function createShowAction(id: string) {
 
   revalidateAll();
   return { id };
+}
+
+async function createHistoricalShowAction(formData: FormData): Promise<{ id?: string; error?: string }> {
+  "use server";
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { error: "Bitte melde dich erneut an." };
+  const { data: profile } = await supabase.from("profiles").select("role").eq("id", user.id).maybeSingle();
+  if (!["admin", "sonja"].includes(profile?.role ?? "")) return { error: "Keine Berechtigung." };
+
+  const text = (name: string) => String(formData.get(name) ?? "").trim();
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  const id = text("request_id");
+  const date = text("show_date");
+  const parsedDate = new Date(`${date}T12:00:00Z`);
+  if (!uuid.test(id) || !/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(parsedDate.getTime()) ||
+      parsedDate.toISOString().slice(0, 10) !== date || date >= berlinToday()) {
+    return { error: "Bitte ein gültiges, vergangenes Showdatum eingeben." };
+  }
+  const program = text("program");
+  if (!program || program.length > 200) return { error: "Bitte ein Programm oder Format angeben." };
+
+  const manual = text("show_location_mode") === "manual";
+  const venueId = manual ? null : text("venue_id");
+  let venueName = text("show_location_name");
+  let city = text("show_location_city");
+  let address = text("show_location_address");
+  if (!manual) {
+    if (!venueId || !uuid.test(venueId)) return { error: "Bitte eine Spielstätte auswählen oder den Spielort frei eingeben." };
+    const { data: venue, error } = await supabaseAdmin.from("venues")
+      .select("id,name,city,street,postal_code").eq("id", venueId).single();
+    if (error || !venue) return { error: "Spielstätte nicht gefunden." };
+    venueName = venue.name ?? "";
+    city = venue.city ?? "";
+    address = [venue.street, [venue.postal_code, venue.city].filter(Boolean).join(" ")].filter(Boolean).join(", ");
+  }
+  if (!venueName || venueName.length > 300 || city.length > 200 || address.length > 500) return { error: "Bitte einen gültigen Spielort eingeben." };
+
+  const castMode = text("cast_mode");
+  if (!["solo", "group"].includes(castMode)) return { error: "Bitte die Besetzung wählen." };
+  const castNames = castMode === "group" ? text("cast_extra").split(/[,;\n]/).map(name => name.trim()).filter(Boolean) : [];
+  const castUnique = Array.from(new Map(castNames.filter(name => !isShowSonja(name)).map(name => [name.toLowerCase(), isMarkusSchell(name) ? "Markus Schell" : name])).values());
+  const distinctCast = Array.from(new Set(castUnique));
+  if ((castMode === "group" && distinctCast.length === 0) || distinctCast.length > 20 || distinctCast.some(name => name.length > 150)) {
+    return { error: "Bitte die vollständigen Namen der Mitwirkenden angeben." };
+  }
+  const cast = [{ name: "Sonja Gründemann", role: "Künstlerin" }, ...distinctCast.map(name => ({
+    name, role: isMarkusSchell(name) ? "Piano" : "Mitwirkende",
+  }))];
+
+  const money = (name: string) => {
+    const raw = text(name);
+    if (!raw) return null;
+    const value = Number(raw.replace(",", "."));
+    return Number.isFinite(value) && value >= 0 && value <= 10000000 ? Math.round(value * 100) / 100 : NaN;
+  };
+  const revenue = money("revenue");
+  const costs = money("costs");
+  const ticketsRaw = text("tickets_sold");
+  const tickets = ticketsRaw ? Number(ticketsRaw) : null;
+  if ((revenue !== null && Number.isNaN(revenue)) || (costs !== null && Number.isNaN(costs)) || (tickets !== null && (!Number.isInteger(tickets) || tickets < 0 || tickets > 1000000))) {
+    return { error: "Bitte nur gültige, nichtnegative Beträge und Ticketzahlen eingeben." };
+  }
+  const eventType = text("event_type");
+  if (!["guest", "self"].includes(eventType)) return { error: "Bitte die Veranstaltungsart wählen." };
+  const isSelfOrganized = eventType === "self";
+  const ticketing = isSelfOrganized ? text("self_organized_ticketing") || null : null;
+  if (isSelfOrganized && (ticketing !== null && !["own", "venue"].includes(ticketing) || revenue !== null && !ticketing)) {
+    return { error: "Bei bekannten Ticketeinnahmen bitte auch die Ticketabrechnungsart angeben." };
+  }
+  const historicalOnly = formData.get("historical_only") === "on";
+  const payload = {
+    id, token: createToken(date, venueName), artist: "Sonja Gründemann", program,
+    show_date: date, weekday: weekdayFromDate(date), venue_id: venueId || null,
+    venue: venueName, city: city || null, venue_address: address || null,
+    is_self_organized: isSelfOrganized, self_organized_ticketing: ticketing,
+    historical_only: historicalOnly, markus_included: distinctCast.some(isMarkusSchell),
+    tickets_sold: tickets, ticket_sales_knowledge_status: tickets !== null ? "known" : historicalOnly ? "unknown" : "open",
+    settlement_total_amount: revenue, settlement_confirmed: revenue !== null,
+  };
+
+  const { data, error } = await supabaseAdmin.rpc("create_historical_show", {
+    p_show: payload,
+    p_cast: cast,
+    p_costs: costs,
+  });
+  if (error || !data) {
+    console.error("Historische Show anlegen", { id, error });
+    if (error?.message.includes("HISTORICAL_REQUEST_CONFLICT")) {
+      return { error: "Diese Anfrage wurde bereits mit anderen Angaben gespeichert. Bitte den Dialog schließen und den bestehenden Termin in der Show-Liste prüfen." };
+    }
+    return { error: "Die Show konnte nicht angelegt bzw. bestätigt werden. Bitte erneut versuchen." };
+  }
+  revalidateAll();
+  revalidatePath("/admin/analytics");
+  return { id: String(data) };
 }
 
 async function duplicateShowAction(formData: FormData): Promise<{ id: string }> {
@@ -439,6 +546,7 @@ async function duplicateShowAction(formData: FormData): Promise<{ id: string }> 
   // --------------------------------------------------
 
   copy.internal_status = "neu";
+  copy.historical_only = false;
 
   copy.billing_status = "offen";
 
