@@ -217,7 +217,7 @@ const optionsCount = shows.filter((show) => {
       const matchesYear = year === "alle" || show.show_date?.startsWith(year);
       const matchesFilter =
         filter === "alle" ||
-        (filter === "kommend" && isFuture && !isOption && !isCancelled) ||
+        (filter === "kommend" && isFuture && !isCancelled) ||
         (filter === "gespielt" && isPast && !isOption && !isCancelled) ||
         (filter === "option" && isOption) ||
         (filter === "abgesagt" && isCancelled);
