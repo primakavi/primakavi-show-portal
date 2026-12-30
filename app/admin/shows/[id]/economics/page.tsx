@@ -2,6 +2,7 @@ import Link from "next/link";
 import { revalidatePath } from "next/cache";
 import EconomicsTab from "@/components/EconomicsTab";
 import { supabaseAdmin } from "@/app/lib/supabaseAdmin";
+import { showBilling } from "@/app/lib/show-closure";
 
 export default async function EconomicsPage({
   params,
@@ -20,6 +21,8 @@ export default async function EconomicsPage({
       show_date,
       venue,
       city,
+      is_self_organized,
+      self_organized_ticketing,
       fee_model,
       fee_base_amount,
       fee_artist_share,
@@ -163,6 +166,13 @@ async function completeEconomicsAction(formData: FormData) {
   "use server";
   const showId = String(formData.get("show_id") || "");
   if (!showId) return;
+
+  const { data: show, error: showError } = await supabaseAdmin.schema("booking").from("shows")
+    .select("is_self_organized,self_organized_ticketing,settlement_confirmed,settlement_total_amount").eq("id", showId).single();
+  if (showError || !show) throw new Error("Show konnte nicht geprüft werden.");
+  if (show.is_self_organized && !showBilling(show, 0).settlementReady) {
+    throw new Error("Bitte zuerst die tatsächliche Ticketabrechnung in der Show-Akte bestätigen.");
+  }
 
   const { data, error } = await supabaseAdmin
     .schema("booking")

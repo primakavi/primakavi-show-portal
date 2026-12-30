@@ -59,6 +59,10 @@ export default async function ShowsPage({
     fee_base_amount,
     invoice_sent,
     invoice_amount,
+    is_self_organized,
+    self_organized_ticketing,
+    settlement_confirmed,
+    settlement_total_amount,
     tickets_sold,
     ticket_sales_knowledge_status,
     review_audience,
@@ -204,7 +208,7 @@ export default async function ShowsPage({
       ((show.show_date && show.show_date < today) || ["gespielt", "abgeschlossen"].includes(show.internal_status)))
     .map((show) => show.id);
   const [paidByShow, { data: economics, error: economicsError }] = await Promise.all([
-    loadShowPaymentTotals((shows ?? []).filter((show) => show.invoice_sent).map((show) => show.id)),
+    loadShowPaymentTotals((shows ?? []).filter((show) => show.invoice_sent || show.is_self_organized).map((show) => show.id)),
     supabaseAdmin.schema("booking").from("show_economics").select("show_id").not("completed_at", "is", null),
   ]);
   if (economicsError) throw new Error(economicsError.message);
@@ -457,6 +461,7 @@ async function duplicateShowAction(formData: FormData): Promise<{ id: string }> 
   // Ticketverkauf / Ergebnis
 
   copy.tickets_sold = null;
+  copy.ticket_sales_knowledge_status = "open";
 
   copy.invoice_sent = false;
 
@@ -503,6 +508,8 @@ async function duplicateShowAction(formData: FormData): Promise<{ id: string }> 
     copy.venue_id = null;
 
     copy.organizer_id = null;
+    copy.is_self_organized = false;
+    copy.self_organized_ticketing = null;
 
     copy.venue = null;
 
@@ -671,6 +678,7 @@ async function duplicateShowAction(formData: FormData): Promise<{ id: string }> 
     copy.fee_share_threshold = null;
 
     copy.settlement_method = null;
+    copy.self_organized_ticketing = null;
 
   } else {
 

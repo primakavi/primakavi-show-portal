@@ -35,8 +35,10 @@ import FeeExtrasEditor from "./FeeExtrasEditor";
 import ClickFeedbackButton from "./ClickFeedbackButton";
 import RescheduleAwareSubmitButton from "./RescheduleAwareSubmitButton";
 import { ShowLocationEditor } from "./LocationCombobox";
+import OrganizerCombobox from "./OrganizerCombobox";
 import VenueCapacityEditor from "./VenueCapacityEditor";
 import SettlementEditor from "./SettlementEditor";
+import SelfOrganizedSettlementEditor from "./SelfOrganizedSettlementEditor";
 import ProgramEditor from "./ProgramEditor";
 
 type AreaState = "open" | "planned" | "done";
@@ -273,8 +275,9 @@ export default async function ShowAkteV2Page({
   const organizer =
     organizers.find((item: any) => item.id === show.organizer_id) || null;
 
-  const contractPartnerName =
-    organizer?.name || show.venue || venue?.name || "Vertragspartner offen";
+  const contractPartnerName = show.is_self_organized
+    ? "Eigenveranstaltung – Sonja Gründemann"
+    : organizer?.name || show.venue || venue?.name || "Vertragspartner offen";
 
   const venueName = show.venue || venue?.name || "Spielstätte offen";
   const venueAddress = show.venue_address || buildAddress(venue);
@@ -451,9 +454,12 @@ export default async function ShowAkteV2Page({
   const ticketKnowledgeStatus =
     show.ticket_sales_knowledge_status ||
     (ticketsSoldEntered ? "known" : "open");
-  const unpaidShow = isUnpaidShow(show);
+  const selfOrganized = show.is_self_organized === true;
+  const unpaidShow = !selfOrganized && isUnpaidShow(show);
   const billingState = showBilling(show, paid);
-  const invoiceNotRequired = billingState.exempt;
+  const invoiceNotRequired = !billingState.invoiceRequired;
+  const paymentNotRequired = billingState.exempt;
+  const paymentTarget = billingState.targetAmount;
   const paymentComplete = billingState.payment;
   const showHasTakenPlace = !["option", "abgesagt"].includes(show.internal_status) &&
     (["gespielt", "abgeschlossen"].includes(show.internal_status) || isPastShowDate(show.show_date));
@@ -468,6 +474,12 @@ export default async function ShowAkteV2Page({
       title: "Termin steht noch unter Option", action: "Buchungsstatus prüfen", href: "#show-booking-status",
     };
     if (showHasTakenPlace) {
+      if (selfOrganized && !["own", "venue"].includes(show.self_organized_ticketing)) return {
+        title: "Ticketabrechnung festlegen", action: "Vertragspartner öffnen", href: "#vertragspartner",
+      };
+      if (selfOrganized && !billingState.settlementReady) return {
+        title: "Tatsächliche Ticketabrechnung bestätigen", action: "Zur Abrechnung", href: "#abrechnung",
+      };
       if (!invoiceNotRequired && !show.settlement_confirmed && !billingState.invoice) return {
         title: "Tatsächliche Gage bestätigen", action: "Zur Abrechnung", href: "#abrechnung",
       };
@@ -475,7 +487,12 @@ export default async function ShowAkteV2Page({
         title: "Rechnung noch offen", action: "Rechnung erfassen", href: "#rechnung-zahlung",
       };
       if (!paymentComplete) {
-        const remaining = Math.max(0, Math.round((invoiceAmount - paid) * 100) / 100);
+        const remaining = Math.max(0, Math.round(((paymentTarget ?? 0) - paid) * 100) / 100);
+        if (selfOrganized) return {
+          title: `${show.self_organized_ticketing === "venue" ? "Auszahlung" : "Ticketeinnahmen"} · ${formatEuro(remaining)} offen`,
+          detail: "Abrechnung bestätigt",
+          action: "Zahlung erfassen", href: "#rechnung-zahlung", focus: "[data-add-payment]",
+        };
         if (invoiceAmount <= 0) return {
           title: "Rechnungsbetrag fehlt", action: "Rechnungsbetrag ergänzen", href: "#rechnung-zahlung",
         };
@@ -1014,7 +1031,7 @@ export default async function ShowAkteV2Page({
                 <h3 className="text-sm font-black text-zinc-900">Nach der Show</h3>
                 <div className="mt-3 grid gap-3 md:grid-cols-3">
                   {CHECKLIST_AFTER.map((label) => {
-                    const notRequired = invoiceNotRequired && label !== "Show bewertet";
+                    const notRequired = label === "Rechnung verschickt" ? invoiceNotRequired : label === "Zahlung vollständig" ? paymentNotRequired : false;
                     return (
                       <ChecklistRow
                         key={label}
@@ -1129,33 +1146,19 @@ export default async function ShowAkteV2Page({
               state={sectionStates.contact}
               preview={[
                 contractPartnerName,
+                selfOrganized ? (show.self_organized_ticketing === "own" ? "Eigener Ticketverkauf" : show.self_organized_ticketing === "venue" ? "Ticketabrechnung über Spielstätte" : "Ticketabrechnung offen") : null,
                 show.contact_name,
                 show.contact_email?.trim() || show.contact_phone,
               ]}
             >
-              <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_auto] md:items-end">
-                <Select
-                  name="organizer_id"
-                  label="Vertragspartner"
-                  defaultValue={show.organizer_id}
-                  options={[
-                    [
-                      "",
-                      "Kein separater Veranstalter – Spielstätte ist Vertragspartner",
-                    ],
-...organizers.map(
-  (item: any) =>
-    [
-      item.id,
-      `${item.name}${
-        item.city ? ` · ${item.city}` : ""
-      }`,
-    ] as [string, string]
-),
-                  ]}
+              <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_auto] md:items-start">
+                <OrganizerCombobox
+                  organizers={organizers}
+                  defaultValue={show.is_self_organized ? "self_organized" : show.organizer_id}
+                  defaultTicketing={show.self_organized_ticketing}
                 />
 
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2 md:pt-[22px]">
                   {organizer && (
                     <Link href={`/admin/organizers/${organizer.id}`} className="rounded-xl bg-[#fbf7ef] px-4 py-3 text-xs font-black text-zinc-600 ring-1 ring-black/5 transition hover:text-zinc-950">
                       Stammdaten öffnen →
@@ -1204,14 +1207,18 @@ export default async function ShowAkteV2Page({
             >
               <div className="grid gap-3 lg:grid-cols-[1.15fr_1.25fr_.8fr]">
                 <div className="rounded-xl bg-white p-3 ring-1 ring-black/5">
-                  <FieldLabel>Honorar & Konditionen</FieldLabel>
-                  <FeeEditor show={show} />
-                  {show.copy_setup_pending && show.fee_model && (
+                  <FieldLabel>{selfOrganized ? "Eigenveranstaltung" : "Honorar & Konditionen"}</FieldLabel>
+                  {selfOrganized ? (
+                    <p className="text-sm font-semibold text-zinc-600">
+                      Keine klassische Künstlergage. Die tatsächlichen Ticketeinnahmen bzw. der Auszahlungsbetrag werden nach der Show unter Abrechnung erfasst. Raummiete und weitere separat anfallende Kosten gehören in die Wirtschaftlichkeit.
+                    </p>
+                  ) : <FeeEditor show={show} />}
+                  {!selfOrganized && show.copy_setup_pending && show.fee_model && (
                     <div className="mt-2 rounded-xl bg-amber-50 px-3 py-2 text-[11px] font-bold text-amber-800 ring-1 ring-amber-200">
                       Aus vorheriger Show übernommen – bitte Konditionen für den neuen Termin prüfen.
                     </div>
                   )}
-                  <FeeExtrasEditor initialExtras={feeExtras} />
+                  {!selfOrganized && <FeeExtrasEditor initialExtras={feeExtras} />}
                 </div>
 
                 <div className="rounded-xl bg-white p-3 ring-1 ring-black/5">
@@ -1247,7 +1254,7 @@ export default async function ShowAkteV2Page({
                 </div>
               </div>
 
-              <details
+              {!selfOrganized && <details
                 open={show.invoice_recipient_source === "custom"}
                 className="rounded-xl bg-[#fbf7ef] ring-1 ring-black/5"
               >
@@ -1262,7 +1269,7 @@ export default async function ShowAkteV2Page({
                     values={show}
                   />
                 </div>
-              </details>
+              </details>}
 
               <details
                 open={Boolean(show.contract_notes)}
@@ -1666,24 +1673,30 @@ export default async function ShowAkteV2Page({
               icon="🧾"
               title="Abrechnung"
               state={
-                invoiceNotRequired ||
-                (show.settlement_confirmed && show.settlement_total_amount != null)
+                (selfOrganized ? billingState.settlementReady : invoiceNotRequired ||
+                (show.settlement_confirmed && show.settlement_total_amount != null))
                   ? "done"
                   : "open"
               }
               doneLabel="✓ Geklärt"
               preview={[
-                unpaidShow
+                selfOrganized
+                  ? billingState.settlementReady
+                    ? `${formatEuro(Number(show.settlement_total_amount))} ${show.self_organized_ticketing === "venue" ? "Auszahlungsbetrag" : "Ticketeinnahmen"}`
+                    : "Ticketabrechnung offen"
+                  : unpaidShow
                   ? "Unentgeltlicher Auftritt · 0 €"
                   : invoiceNotRequired
                   ? "Nicht erforderlich"
                   : show.settlement_confirmed && show.settlement_total_amount != null
                     ? `${formatEuro(Number(show.settlement_total_amount))} Künstlerumsatz`
                     : "Abrechnung offen",
-                !unpaidShow && show.fee_model ? `Modell: ${String(show.fee_model)}` : null,
+                !selfOrganized && !unpaidShow && show.fee_model ? `Modell: ${String(show.fee_model)}` : null,
               ]}
             >
-              {unpaidShow ? (
+              {selfOrganized ? (
+                <SelfOrganizedSettlementEditor key={saved || show.id} show={show} categories={ticketCategories} />
+              ) : unpaidShow ? (
                 <p className="text-sm font-semibold text-zinc-600">Gage 0 € · Keine Abrechnung erforderlich.</p>
               ) : <SettlementEditor key={saved || show.id} show={show} categories={ticketCategories} />}
             </FormSection>
@@ -1691,24 +1704,31 @@ export default async function ShowAkteV2Page({
             <FormSection
               id="rechnung-zahlung"
               icon="💳"
-              title="Rechnung & Zahlung"
+              title={selfOrganized ? "Ticketzahlungen & Auszahlung" : "Rechnung & Zahlung"}
               state={paymentComplete ? "done" : "open"}
               doneLabel="✓ Erledigt"
               preview={[
-                invoiceNotRequired ? "Rechnung und Zahlung nicht erforderlich" : show.invoice_sent ? "Rechnung verschickt" : "Rechnung offen",
-                invoiceAmount > 0 ? formatEuro(invoiceAmount) : null,
-                invoiceNotRequired ? null : paymentComplete
+                selfOrganized ? "Keine Rechnung an sich selbst" : invoiceNotRequired ? "Rechnung und Zahlung nicht erforderlich" : show.invoice_sent ? "Rechnung verschickt" : "Rechnung offen",
+                paymentTarget != null && paymentTarget > 0 ? formatEuro(paymentTarget) : null,
+                paymentNotRequired ? null : paymentComplete
                   ? "Zahlung vollständig"
-                  : invoiceAmount > 0
-                    ? `${formatEuro(Math.max(invoiceAmount - paid, 0))} offen`
+                  : paymentTarget != null && paymentTarget > 0
+                    ? `${formatEuro(Math.max(paymentTarget - paid, 0))} offen`
                     : null,
               ]}
             >
-              <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-5">
+              {selfOrganized ? (
+                <p className="text-sm font-semibold text-zinc-600">
+                  {show.self_organized_ticketing === "venue"
+                    ? "Erfasse hier die tatsächlich eingegangenen Auszahlungen der Spielstätte."
+                    : "Erfasse hier die tatsächlich vereinnahmten Ticketzahlungen, bei Bedarf zusammengefasst nach Zahlungstag und Zahlungsart."}
+                </p>
+              ) : null}
+              {(!selfOrganized || show.self_organized_ticketing === "venue") && <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-5">
                 <div className="self-end">
                   <CheckTile
                     name="invoice_sent"
-                    label={unpaidShow ? "Rechnung verschickt (optional)" : "Rechnung verschickt"}
+                    label={selfOrganized ? "Rechnung an Spielstätte (optional)" : unpaidShow ? "Rechnung verschickt (optional)" : "Rechnung verschickt"}
                     defaultChecked={show.invoice_sent === true}
                   />
                 </div>
@@ -1717,18 +1737,19 @@ export default async function ShowAkteV2Page({
                 <Input name="invoice_number" label="Rechnungsnummer" defaultValue={show.invoice_number} />
                 <Input name="invoice_amount" label="Rechnungsbetrag €" type="number" defaultValue={show.invoice_amount} />
                 <Input name="invoice_due_date" label="Fällig am" type="date" defaultValue={show.invoice_due_date} />
-              </div>
+              </div>}
 
               <ContextFiles
-                title="Rechnungsdateien"
+                title={selfOrganized ? "Abrechnungsdateien" : "Rechnungsdateien"}
                 files={files}
-                pattern={/rechnung|invoice/i}
+                pattern={selfOrganized ? /abrechnung|auszahlung|rechnung|invoice/i : /rechnung|invoice/i}
               />
 
               <PaymentEditor
                 initialPayments={payments}
-                invoiceAmount={show.invoice_amount}
-                settlementAmount={show.settlement_total_amount}
+                invoiceAmount={selfOrganized ? null : show.invoice_amount}
+                settlementAmount={selfOrganized ? paymentTarget : show.settlement_total_amount}
+                selfOrganized={selfOrganized}
               />
             </FormSection>
 
@@ -1822,7 +1843,7 @@ export default async function ShowAkteV2Page({
               <div className="grid gap-2 md:grid-cols-2">
                 <CompletionLine label="Ticketzahlen erfasst / nicht weitergegeben" done={ticketKnowledgeStatus !== "open"} />
                 <CompletionLine label={invoiceNotRequired ? "Rechnung nicht erforderlich" : "Rechnung verschickt"} done={show.invoice_sent === true || invoiceNotRequired} />
-                <CompletionLine label={invoiceNotRequired ? "Zahlung nicht erforderlich" : "Zahlung vollständig"} done={paymentComplete} />
+                <CompletionLine label={paymentNotRequired ? "Zahlung nicht erforderlich" : "Zahlung vollständig"} done={paymentComplete} />
                 <CompletionLine label="Show bewertet" done={postRated} />
                 <CompletionLine label="Wirtschaftlichkeit abgeschlossen" done={economicsComplete} />
               </div>
@@ -1916,37 +1937,6 @@ export default async function ShowAkteV2Page({
 
           </section>
         </div>
-
-          {/* Kommunikation: ausschließlich direkte Show-Zuordnungen */}
-          <section className="rounded-[1.4rem] bg-white p-5 shadow-sm ring-1 ring-black/5 sm:p-6" aria-label="Show-Kommunikation">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="text-lg font-black text-zinc-950">✉️ Kommunikation</h2>
-                <p className="mt-1 text-xs font-medium text-zinc-500">Nur E-Mails, die ausdrücklich dieser Show zugeordnet wurden.</p>
-              </div>
-              <Link href="/admin/mail" className="rounded-xl bg-zinc-900 px-3 py-2 text-xs font-black text-white hover:bg-zinc-700">Mail-Zentrale öffnen →</Link>
-            </div>
-            {showCommunicationError ? (
-              <p className="mt-4 text-sm text-red-700">Die Kommunikation konnte nicht geladen werden.</p>
-            ) : !showCommunication?.length ? (
-              <p className="mt-4 rounded-xl bg-zinc-50 p-4 text-sm text-zinc-500">Noch keine E-Mails direkt dieser Show zugeordnet.</p>
-            ) : (
-              <div className="mt-4 space-y-2">
-                {showCommunication.map((mail: any) => (
-                  <details key={mail.id} className="group rounded-xl border border-zinc-200 bg-white">
-                    <summary className="cursor-pointer list-none px-4 py-3 marker:hidden">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-sm font-black text-zinc-900">{mail.subject || "(Ohne Betreff)"}</span>
-                        <span className="text-xs font-semibold text-zinc-500">{mail.direction === "outgoing" ? "↗ Gesendet" : "↙ Empfangen"} · {mail.sent_at || mail.received_at || mail.created_at ? new Date(mail.sent_at || mail.received_at || mail.created_at).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" }) : "Datum unbekannt"}</span>
-                      </div>
-                      <div className="mt-1 text-xs text-zinc-500">Von: {mail.from_email || "–"} · An: {Array.isArray(mail.to_emails) ? mail.to_emails.join(", ") : "–"}</div>
-                    </summary>
-                    <div className="border-t border-zinc-100 px-4 py-4 text-sm leading-relaxed whitespace-pre-wrap text-zinc-700">{mail.body_text || "Kein Textinhalt vorhanden."}</div>
-                  </details>
-                ))}
-              </div>
-            )}
-          </section>
 
 
         <div className="fixed bottom-5 left-[calc(260px+2rem)] right-8 z-30 rounded-[1.5rem] bg-zinc-950 p-3 text-white shadow-2xl">
@@ -2183,6 +2173,8 @@ async function saveShowV2Action(formData: FormData): Promise<{ error: string } |
     .select(`
       venue_id,
       organizer_id,
+      is_self_organized,
+      self_organized_ticketing,
       venue,
       city,
       venue_address,
@@ -2224,11 +2216,22 @@ async function saveShowV2Action(formData: FormData): Promise<{ error: string } |
   if (manualLocation && !manualVenueName) throw new Error("Bitte einen Spielort eingeben.");
 
   const venueId = manualLocation ? null : nullable(formData.get("venue_id"));
-  const organizerId = nullable(formData.get("organizer_id"));
+  const organizerChoice = nullable(formData.get("organizer_id"));
+  const isSelfOrganized = organizerChoice === "self_organized";
+  const organizerId = isSelfOrganized ? null : organizerChoice;
+  const selfOrganizedTicketing = nullable(formData.get("self_organized_ticketing"));
+  if (isSelfOrganized && selfOrganizedTicketing !== null &&
+      !["own", "venue"].includes(selfOrganizedTicketing)) {
+    return { error: "Bitte eine gültige Ticketabrechnung auswählen." };
+  }
+
+  const selfModeChanged = isSelfOrganized !== Boolean(current.is_self_organized) ||
+    (isSelfOrganized && selfOrganizedTicketing !== (current.self_organized_ticketing ?? null));
 
   const venueChanged = venueId !== (current.venue_id || null);
   const organizerChanged =
-    organizerId !== (current.organizer_id || null);
+    organizerId !== (current.organizer_id || null) ||
+    isSelfOrganized !== Boolean(current.is_self_organized);
 
   let venue: any = null;
   if (venueId) {
@@ -2339,6 +2342,8 @@ async function saveShowV2Action(formData: FormData): Promise<{ error: string } |
   const patch: Record<string, any> = {
     venue_id: venueId,
     organizer_id: organizerId,
+    is_self_organized: isSelfOrganized,
+    self_organized_ticketing: isSelfOrganized ? selfOrganizedTicketing : null,
     markus_included: castRows.some((row) => isMarkusSchell(row.name)),
 
     program: nullable(formData.get("program")),
@@ -2615,7 +2620,34 @@ async function saveShowV2Action(formData: FormData): Promise<{ error: string } |
     copy_source_show_id: current.copy_setup_pending && showDate ? null : current.copy_source_show_id,
   };
 
+  // Hidden guest-show inputs must not erase previously recorded contract or invoice data.
+  if (current.is_self_organized) {
+    for (const field of [
+      "fee_model", "fee_base_amount", "fee_artist_share", "fee_organizer_share",
+      "fee_tax_mode", "fee_notes", "fee_combination_mode", "fee_share_threshold",
+      "invoice_recipient_source", "invoice_recipient_company", "invoice_recipient_contact",
+      "invoice_recipient_street", "invoice_recipient_postal_code", "invoice_recipient_city",
+      "invoice_recipient_country", "invoice_email",
+    ]) {
+      delete patch[field];
+    }
+    // Venue settlements may optionally include an external invoice. It is never
+    // required for closure; own ticket sales have no invoice fields here.
+    if (current.self_organized_ticketing !== "venue") {
+      for (const field of ["invoice_sent", "invoice_date", "invoice_number", "invoice_amount", "invoice_due_date"]) {
+        delete patch[field];
+      }
+    }
+  }
+
   const confirmActualSettlement = formData.get("confirm_actual_settlement") === "1";
+  if (confirmActualSettlement && selfModeChanged) {
+    return { error: "Bitte zuerst die geänderte Veranstaltungsart / Ticketabrechnung speichern und danach die tatsächliche Abrechnung bestätigen." };
+  }
+  if (confirmActualSettlement && isSelfOrganized &&
+      (!["own", "venue"].includes(selfOrganizedTicketing ?? "") || patch.settlement_method !== "manual")) {
+    return { error: "Bitte zuerst die Ticketabrechnung festlegen." };
+  }
   if (confirmActualSettlement) {
     const calculationFields = [
       "fee_model", "fee_base_amount", "fee_artist_share", "fee_combination_mode", "fee_share_threshold",
@@ -2634,8 +2666,18 @@ async function saveShowV2Action(formData: FormData): Promise<{ error: string } |
     delete patch.settlement_confirmed;
   }
 
-  if (isUnpaidShow({ fee_model: patch.fee_model, fee_base_amount: patch.fee_base_amount })) {
-    if (!isUnpaidShow(current) && (
+  // A change of settlement mode requires another explicit confirmation, not reinterpreting
+  // a previously confirmed fee or payout. Retain the old amount as an unconfirmed draft.
+  if (selfModeChanged) {
+    patch.settlement_confirmed = false;
+  }
+  const effectiveFee = {
+    fee_model: patch.fee_model !== undefined ? patch.fee_model : current.fee_model,
+    fee_base_amount: patch.fee_base_amount !== undefined ? patch.fee_base_amount : current.fee_base_amount,
+  };
+  const wasUnpaid = !current.is_self_organized && isUnpaidShow(current);
+  if (!isSelfOrganized && isUnpaidShow(effectiveFee)) {
+    if (!wasUnpaid && (
       current.invoice_sent || Number(current.invoice_amount) > 0 ||
       (current.settlement_confirmed && Number(current.settlement_total_amount) > 0) ||
       patch.invoice_sent || Number(patch.invoice_amount) > 0 ||
@@ -2644,7 +2686,7 @@ async function saveShowV2Action(formData: FormData): Promise<{ error: string } |
       return { error: "Für diese Show sind bereits eine Rechnung, Zahlung oder bestätigte Gage erfasst. Bitte prüfe zuerst die Abrechnung." };
     }
     patch.billing_status = "nicht_relevant";
-    if (isUnpaidShow(current) && current.settlement_confirmed) {
+    if (wasUnpaid && current.settlement_confirmed) {
       delete patch.settlement_total_amount;
       delete patch.settlement_method;
       delete patch.settlement_share_amount;
@@ -2655,19 +2697,26 @@ async function saveShowV2Action(formData: FormData): Promise<{ error: string } |
       patch.settlement_share_amount = null;
       patch.settlement_confirmed = false;
     }
-  } else if (isUnpaidShow(current)) {
+  } else if (!isSelfOrganized && wasUnpaid) {
     if (current.billing_status === "nicht_relevant") patch.billing_status = "offen";
     patch.settlement_total_amount = null;
     patch.settlement_confirmed = false;
   }
 
   const paidAmount = paymentRows.reduce((total, row) => total + (numOrNull(row.amount) ?? 0), 0);
+  const effectiveSettlementConfirmed = patch.settlement_confirmed !== undefined
+    ? patch.settlement_confirmed : current.settlement_confirmed;
+  const effectiveSettlementTotal = patch.settlement_total_amount !== undefined
+    ? patch.settlement_total_amount : current.settlement_total_amount;
   const billing = showBilling({
-    fee_model: patch.fee_model,
-    fee_base_amount: patch.fee_base_amount,
-    billing_status: patch.billing_status ?? current.billing_status,
-    invoice_sent: patch.invoice_sent,
-    invoice_amount: patch.invoice_amount,
+    ...effectiveFee,
+    is_self_organized: isSelfOrganized,
+    self_organized_ticketing: isSelfOrganized ? selfOrganizedTicketing : null,
+    settlement_confirmed: effectiveSettlementConfirmed,
+    settlement_total_amount: effectiveSettlementTotal,
+    billing_status: selfModeChanged ? "offen" : patch.billing_status ?? current.billing_status,
+    invoice_sent: patch.invoice_sent !== undefined ? patch.invoice_sent : current.invoice_sent,
+    invoice_amount: patch.invoice_amount !== undefined ? patch.invoice_amount : current.invoice_amount,
   }, paidAmount);
   patch.billing_status = billing.exempt ? "nicht_relevant" : billing.payment ? "bezahlt" : "offen";
   if (submittedInternalStatus === "abgesagt" && showDate && showDate < berlinToday()) {
@@ -2710,7 +2759,7 @@ async function saveShowV2Action(formData: FormData): Promise<{ error: string } |
     await replacePayments(id, paymentRows);
 
     section = "Zusatzhonorare";
-    await replaceFeeExtras(id, parseJsonArray(formData.get("fee_extras_json")));
+    if (formData.has("fee_extras_json")) await replaceFeeExtras(id, parseJsonArray(formData.get("fee_extras_json")));
 
     section = "Ticketdaten";
     await replaceTicketCategories(
@@ -2720,7 +2769,14 @@ async function saveShowV2Action(formData: FormData): Promise<{ error: string } |
     );
 
     section = "Wirtschaftlichkeit";
-    await syncSettlementToEconomics(id, patch.settlement_total_amount, patch.settlement_confirmed);
+    const settlementChanged = selfModeChanged || (isSelfOrganized && confirmActualSettlement &&
+      (!current.settlement_confirmed || Number(current.settlement_total_amount) !== Number(effectiveSettlementTotal)));
+    if (settlementChanged) {
+      const result = await supabaseAdmin.schema("booking").from("show_economics")
+        .update({ completed_at: null }).eq("show_id", id);
+      if (result.error) throw result.error;
+    }
+    await syncSettlementToEconomics(id, patch.settlement_total_amount, patch.settlement_confirmed, isSelfOrganized);
   } catch (error) {
     console.error("Show-Akte: Teilbereich speichern", id, section, error);
     return { error: `Speichern fehlgeschlagen (${section}). Andere Bereiche können bereits gespeichert sein.` };
@@ -2737,12 +2793,16 @@ async function saveShowV2Action(formData: FormData): Promise<{ error: string } |
   return { redirectTo: `/admin/shows/${id}?saved=${Date.now()}` };
 }
 
-async function syncSettlementToEconomics(showId: string, settlementTotal: number | null, confirmed: boolean) {
+async function syncSettlementToEconomics(showId: string, settlementTotal: number | null, confirmed: boolean, selfOrganized = false) {
   if (!confirmed || settlementTotal == null) return;
   const { data: existing, error } = await supabaseAdmin.schema("booking").from("show_economics").select("*").eq("show_id", showId).maybeSingle();
   if (error) throw new Error(error.message);
   const revenueItems = Array.isArray(existing?.revenue_items) ? existing.revenue_items : [];
-  const extraRevenue = additionalShowRevenue(revenueItems, settlementTotal).reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
+  const extraRevenue = additionalShowRevenue(revenueItems, settlementTotal, selfOrganized).reduce((sum, item) => {
+    const raw = String(item.amount ?? "").trim();
+    const amount = Number(raw.includes(",") ? raw.replace(/\./g, "").replace(",", ".") : raw);
+    return sum + (Number.isFinite(amount) ? amount : 0);
+  }, 0);
   const costItems = Array.isArray(existing?.cost_items) ? existing.cost_items : [];
   const storedCosts = costItems.reduce((sum: number, item: any) => sum + (Number(item?.amount) || 0), 0);
   const revenueTotal = settlementTotal + extraRevenue;
@@ -3098,7 +3158,7 @@ function getSectionStates({
 
     contract: state(
       show.contract_status === "nicht_erforderlich" ||
-      (show.contract_status === "erledigt" && Boolean(show.invoice_recipient_source))
+      (show.contract_status === "erledigt" && (show.is_self_organized || Boolean(show.invoice_recipient_source)))
     ),
 
     cast: state(phaseOver || show.cast_confirmed === true),
@@ -3258,7 +3318,15 @@ function getSmartTasks({
     const hotelCostMissing = String(show.accommodation_status || "") === "buyout" && (show.accommodation_actual_cost === null || show.accommodation_actual_cost === undefined || String(show.accommodation_actual_cost).trim() === "");
     if (!economics?.completed_at && hotelCostMissing) tasks.push({ label: "Hotelkosten nachtragen", href: "#anreise", manual: false });
 
-    if (
+    if (show.is_self_organized) {
+      if (!["own", "venue"].includes(show.self_organized_ticketing)) {
+        tasks.push({ label: "Ticketabrechnung festlegen", href: "#vertragspartner", manual: false });
+      } else if (!show.settlement_confirmed || show.settlement_total_amount == null) {
+        tasks.push({ label: "Tatsächliche Ticketabrechnung bestätigen", href: "#abrechnung", manual: false });
+      } else if (!checklistState["Zahlung vollständig"]) {
+        tasks.push({ label: "Ticketzahlungen / Auszahlung nachhalten", href: "#rechnung-zahlung", manual: false });
+      }
+    } else if (
       show.billing_status !== "nicht_relevant" &&
       !checklistState["Rechnung verschickt"]
     ) {
@@ -4249,6 +4317,7 @@ function playAgainLabel(value?: string | null) {
 }
 
 function feePreview(show: any) {
+  if (show.is_self_organized) return show.self_organized_ticketing === "own" ? "Eigenveranstaltung · eigener Ticketverkauf" : show.self_organized_ticketing === "venue" ? "Eigenveranstaltung · Ticketabrechnung über Spielstätte" : "Eigenveranstaltung · Ticketabrechnung offen";
   if (isUnpaidShow(show)) return "Unentgeltlicher Auftritt · 0 €";
   const model = String(show.fee_model || "");
   const amount =

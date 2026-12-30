@@ -28,6 +28,15 @@ export default function RescheduleAwareSubmitButton({
   const [saved, setSaved] = useState(false);
   const inFlight = useRef(false);
   const submitButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+  if (!saved) return;
+
+  const timer = window.setTimeout(() => {
+    setSaved(false);
+  }, 2000);
+
+  return () => window.clearTimeout(timer);
+}, [saved]);
 
   useEffect(() => {
     const form = document.getElementById(formId) as HTMLFormElement | null;
@@ -97,12 +106,26 @@ export default function RescheduleAwareSubmitButton({
 
   return (
     <>
-      <button ref={submitButton} type="submit" className={className} disabled={saving}>
-        {saving ? savingLabel : idleLabel}
-      </button>
+      <div className="ml-auto flex shrink-0 flex-col items-end gap-1">
+  <button
+    ref={submitButton}
+    type="submit"
+    className={`${className} min-w-[190px] whitespace-nowrap`}
+    disabled={saving}
+  >
+    {saving ? savingLabel : saved ? "✓ Gespeichert" : idleLabel}
+  </button>
 
-      {error && <p role="alert" className="max-w-sm text-sm font-semibold text-red-300">{error}</p>}
-      {saved && <p role="status" className="text-sm font-semibold text-lime-300">✓ Gespeichert</p>}
+  {error && (
+    <p role="alert" className="max-w-sm text-right text-sm font-semibold text-red-300">
+      {error}
+    </p>
+  )}
+
+  <span role="status" className="sr-only">
+    {saved ? "Gespeichert" : ""}
+  </span>
+</div>
 
       {open && (
         <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/40 p-4">

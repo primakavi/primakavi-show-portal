@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { additionalShowRevenue } from "@/app/lib/show-revenue";
 
 type MoneyItem = {
   label: string;
@@ -34,6 +35,8 @@ type ShowContext = {
   show_date?: string | null;
   venue?: string | null;
   city?: string | null;
+  is_self_organized?: boolean | null;
+  self_organized_ticketing?: string | null;
   fee_model?: string | null;
   fee_base_amount?: string | number | null;
   fee_artist_share?: string | number | null;
@@ -77,6 +80,10 @@ const COST_CATEGORIES = [
   { value: "accommodation", label: "Übernachtung" },
   { value: "musician", label: "Musiker / Begleitung" },
   { value: "tech", label: "Technik" },
+  { value: "venue_rent", label: "Raummiete" },
+  { value: "ticket_fees", label: "Ticketgebühren" },
+  { value: "gema", label: "GEMA" },
+  { value: "advertising", label: "Werbung" },
   { value: "catering", label: "Verpflegung" },
   { value: "promo", label: "Promo / Druck" },
   { value: "shipping", label: "Versand / Porto" },
@@ -112,9 +119,11 @@ export default function EconomicsTab({
   const showRevenue = useMemo(() => getShowRevenue(show), [show]);
 
   const [revenueItems, setRevenueItems] = useState<MoneyItem[]>(
-    show?.fee_model === "minimum_plus_share"
-      ? initialData?.revenue_items || []
-      : getInitialExtraRevenueItems(initialData?.revenue_items || [], showRevenue.amount)
+    show?.is_self_organized
+      ? additionalShowRevenue(initialData?.revenue_items || [], showRevenue.amount, true)
+      : show?.fee_model === "minimum_plus_share"
+        ? initialData?.revenue_items || []
+        : getInitialExtraRevenueItems(initialData?.revenue_items || [], showRevenue.amount)
   );
 
   const automaticShowCostItems = useMemo(
@@ -133,18 +142,22 @@ export default function EconomicsTab({
     setData((prev) => ({ ...prev, [field]: value }));
   }
 
-  const plannedMinimum = show?.fee_model === "minimum_plus_share" &&
+  const plannedMinimum = !show?.is_self_organized && show?.fee_model === "minimum_plus_share" &&
     show.fee_base_amount != null && String(show.fee_base_amount).trim() !== ""
     ? toNumber(show.fee_base_amount)
     : null;
 
-  const revenue = showRevenue.amount + sumMoneyItems(revenueItems);
+  const effectiveRevenueItems = show?.is_self_organized
+    ? additionalShowRevenue(revenueItems, showRevenue.amount, true)
+    : revenueItems;
+  const duplicateRevenue = effectiveRevenueItems.length !== revenueItems.length;
+  const revenue = showRevenue.amount + sumMoneyItems(effectiveRevenueItems);
   const automaticShowCosts = sumMoneyItems(automaticShowCostItems);
   const manualCosts = sumMoneyItems(costItems);
   const totalCosts = automaticShowCosts + manualCosts;
   const contribution = revenue - totalCosts;
   const margin = revenue > 0 ? (contribution / revenue) * 100 : 0;
-  const hasData = revenue > 0 || totalCosts > 0;
+  const hasData = revenue > 0 || totalCosts > 0 || Boolean(show?.is_self_organized && showRevenue.automatic);
 
   const resultVariant =
     !hasData
@@ -177,7 +190,7 @@ export default function EconomicsTab({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           ...data,
-          revenue_items: revenueItems,
+          revenue_items: effectiveRevenueItems,
           cost_items: costItems,
           revenue_total: revenue,
           profit: contribution,
@@ -222,6 +235,16 @@ export default function EconomicsTab({
   </div>
 </div>
 
+            {show?.is_self_organized && (
+              <p className="mt-3 text-xs font-semibold text-[#77746c]">
+                {show.self_organized_ticketing === "venue"
+                  ? "Auszahlung nach einbehaltenen Beträgen. Bereits abgezogene Gebühren nicht erneut als Kosten erfassen."
+                  : "Ticketeinnahmen aus der Show-Akte. Hier nur zusätzliche Einnahmen erfassen; bereits einbehaltene Gebühren nicht erneut als Kosten erfassen."}
+              </p>
+            )}
+            {duplicateRevenue && (
+              <p className="mt-2 text-xs font-bold text-amber-800">Eine identische zusätzliche Einnahme entspricht bereits der übernommenen Ticketabrechnung und wird nicht erneut eingerechnet.</p>
+            )}
             {plannedMinimum !== null && (
               <p className="mt-3 text-sm font-semibold text-[#77746c]">
                 Geplante Mindestgage: {formatEuro(plannedMinimum)}
@@ -502,7 +525,9 @@ export default function EconomicsTab({
               <input type="hidden" name="show_id" value={showId} />
               <button
                 type="submit"
-                className="rounded-full bg-[#dbe76e] px-6 py-3 text-sm font-black text-[#20201d] transition hover:bg-[#cdd95f]"
+                disabled={Boolean(show?.is_self_organized && !showRevenue.automatic)}
+                title={show?.is_self_organized && !showRevenue.automatic ? "Zuerst Ticketabrechnung in der Show-Akte bestätigen" : undefined}
+                className="rounded-full bg-[#dbe76e] px-6 py-3 text-sm font-black text-[#20201d] transition hover:bg-[#cdd95f] disabled:opacity-50"
               >
                 Wirtschaftlichkeit abschließen →
               </button>
@@ -582,6 +607,26 @@ function RemoveButton({ onClick }: { onClick: () => void }) {
 
 function getShowRevenue(show?: ShowContext) {
   const settlement = toNumber(show?.settlement_total_amount ?? undefined);
+  if (show?.is_self_organized) {
+    const own = show.self_organized_ticketing === "own";
+    const venue = show.self_organized_ticketing === "venue";
+    const raw = show.settlement_total_amount;
+    if ((own || venue) && show.settlement_confirmed && raw != null &&
+        String(raw).trim() !== "" && Number.isFinite(Number(raw)) && Number(raw) >= 0) {
+      return {
+        amount: Number(raw),
+        label: own ? "Ticketeinnahmen" : "Auszahlung Spielstätte",
+        detail: "aus bestätigter Ticketabrechnung",
+        automatic: true,
+      };
+    }
+    return {
+      amount: 0,
+      label: "Ticketabrechnung offen",
+      detail: "Bitte zuerst die tatsächliche Ticketabrechnung in der Show-Akte bestätigen.",
+      automatic: false,
+    };
+  }
   if (show?.settlement_confirmed && show.settlement_total_amount != null && String(show.settlement_total_amount).trim() !== "" && settlement >= 0) {
     return {
       amount: settlement,

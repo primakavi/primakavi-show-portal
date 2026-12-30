@@ -65,6 +65,10 @@ export default async function AdminDashboardPage() {
         billing_status,
         invoice_sent,
         invoice_amount,
+        is_self_organized,
+        self_organized_ticketing,
+        settlement_confirmed,
+        settlement_total_amount,
         fee_model,
         fee_base_amount,
         follow_up_date,
@@ -113,7 +117,7 @@ export default async function AdminDashboardPage() {
   if (absencesError) throw new Error(absencesError.message);
 
   const pastInvoiced = (showsRaw ?? []).filter((show) =>
-    show.invoice_sent && show.show_date && show.show_date < today &&
+    (show.invoice_sent || show.is_self_organized) && show.show_date && (show.show_date < today || ["gespielt", "abgeschlossen"].includes(show.internal_status)) &&
     !["abgesagt", "option"].includes(show.internal_status)
   );
   const paidByShow = await loadShowPaymentTotals(pastInvoiced.map((show) => show.id));
